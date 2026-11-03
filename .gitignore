@@ -1,0 +1,9 @@
+models/
+.venv/
+.venv-win/
+.ultralytics/
+__pycache__/
+*.pyc
+references/
+results/
+*_results/

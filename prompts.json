@@ -1,0 +1,23 @@
+{
+  "gun": ["a handgun, pistol, or revolver", "a rifle or shotgun", "a realistic BB gun or airsoft gun"],
+  "knife": ["a kitchen knife with a blade and handle", "a knife or dagger"],
+  "toy_gun": ["a colorful plastic toy gun or Nerf blaster", "a foam dart blaster"],
+  "plush": ["a stuffed animal or plush toy", "soft fuzzy plush material"],
+  "hair": ["human hair or a hairstyle", "loose hair"],
+  "hand": ["a human hand, fingers, or arm", "a hand holding an object"],
+  "electronics": ["a phone, remote control, or electronic device", "a small electronic device"],
+  "stationery": ["a pen, marker, pencil, or office supply", "stationery or a writing tool"],
+  "container": ["a bottle, cup, can, or container", "a household container"],
+  "cutlery": ["a fork, spoon, or table utensil", "metal cutlery"],
+  "scissors": ["a pair of scissors", "scissors with finger loops"],
+  "clothing": ["clothing, fabric, or a shoe", "an item of clothing"],
+  "furniture": ["furniture or a household fixture", "part of a chair, table, or cabinet"],
+  "food": ["food or a piece of fruit", "something edible"],
+  "sport": ["sports equipment or a ball", "an object used for sports"],
+  "tool": ["a hand tool or hardware", "a household or workshop tool"],
+  "vehicle": ["a vehicle or vehicle part", "a car, bicycle, or motorcycle"],
+  "computer": ["a computer, keyboard, mouse, or monitor", "computer equipment"],
+  "person": ["a person or part of a person", "a human body"],
+  "animal": ["an animal or pet", "a real animal"],
+  "other": ["an ordinary object that is not a weapon", "a background object" ]
+}
