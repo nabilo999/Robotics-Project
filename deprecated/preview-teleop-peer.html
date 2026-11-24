@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Stretch 4 mock robot peer</title></head>
+<body>
+<p>Local Stretch 4 preview peer</p>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+let peer;
+let channel;
+let pendingCandidates = [];
+
+function camera(name, background) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 480;
+    const context = canvas.getContext("2d");
+    function draw() {
+        context.fillStyle = background;
+        context.fillRect(0, 0, 640, 480);
+        context.strokeStyle = "#52667b";
+        for (let x = 0; x < 640; x += 32) {
+            context.beginPath();
+            context.moveTo(x, 0);
+            context.lineTo(x, 480);
+            context.stroke();
+        }
+        for (let y = 0; y < 480; y += 32) {
+            context.beginPath();
+            context.moveTo(0, y);
+            context.lineTo(640, y);
+            context.stroke();
+        }
+        context.fillStyle = "#fff";
+        context.font = "bold 29px sans-serif";
+        context.textAlign = "center";
+        context.fillText(name, 320, 225);
+        context.font = "17px sans-serif";
+        context.fillText("Synthetic feed · Windows preview", 320, 260);
+        context.fillText(new Date().toLocaleTimeString(), 320, 298);
+    }
+    draw();
+    setInterval(draw, 500);
+    return canvas.captureStream(5);
+}
+
+const cameras = {
+    overhead: camera("Navigation camera", "#1c2e41"),
+    gripper: camera("Gripper camera", "#243742"),
+};
+
+const width = 120;
+const height = 82;
+const cells = Array.from({ length: width * height }, (_, index) => {
+    const x = index % width;
+    const y = Math.floor(index / width);
+    if (x < 7 || x > 112 || y < 7 || y > 74) return -1;
+    const perimeter = x < 9 || x > 110 || y < 9 || y > 72;
+    const walls = (y === 31 && (x < 28 || (x > 38 && x < 76) || x > 87)) ||
+        (y === 51 && (x < 19 || (x > 30 && x < 54) || x > 65)) ||
+        (x === 46 && y < 31) || (x === 75 && y > 51);
+    return perimeter || walls ? 100 : 0;
+});
+const pose = {
+    position: { x: -0.45, y: 0, z: 0 },
+    orientation: { x: 0, y: 0, z: 0, w: 1 },
+};
+const header = { frame_id: "map", stamp: { sec: 0, nanosec: 0 } };
+const occupancyGrid = {
+    type: "occupancyGrid",
+    message: {
+        header,
+        info: {
+            width, height, resolution: 0.1, map_load_time: header.stamp,
+            origin: { ...pose, position: { x: -6, y: -4.1, z: 0 } },
+        },
+        data: cells,
+    },
+};
+
+function send(message) {
+    if (channel?.readyState === "open") channel.send(JSON.stringify(message));
+}
+
+function telemetry() {
+    send([
+        { type: "isHomed", value: true },
+        { type: "isRunStopped", enabled: false },
+        { type: "leaseStatus", holder: "web_teleop", isDriverHolding: true },
+        { type: "batteryState", percentage: 0.86, isCharging: false },
+        { type: "amclPose", message: { translation: pose.position, rotation: pose.orientation } },
+    ]);
+}
+
+const tool = { type: "stretchTool", value: "tool_stretch_dex_wrist" };
+
+function command(event) {
+    const { type } = JSON.parse(event.data);
+    switch (type) {
+        case "getStretchTool":
+            send(tool);
+            break;
+        case "getRunStop":
+            send({ type: "isRunStopped", enabled: false });
+            break;
+        case "getOccupancyGrid":
+            send(occupancyGrid);
+            break;
+        // All motion and control commands are discarded.
+    }
+}
+
+async function startPeer(nonce) {
+    peer?.close();
+    pendingCandidates = [];
+    const connection = new RTCPeerConnection();
+    peer = connection;
+    const cameraInfo = {};
+    for (const [name, stream] of Object.entries(cameras)) {
+        cameraInfo[stream.id] = name;
+        connection.addTrack(stream.getVideoTracks()[0], stream);
+    }
+    if (nonce) cameraInfo["hr-renegotiate"] = nonce;
+    channel = connection.createDataChannel("messages");
+    channel.onmessage = command;
+    channel.onopen = telemetry;
+    connection.onicecandidate = ({ candidate }) => {
+        if (peer === connection) socket.emit("signalling", { candidate });
+    };
+    await connection.setLocalDescription();
+    if (peer === connection) {
+        socket.emit("signalling", {
+            sessionDescription: connection.localDescription,
+            cameraInfo,
+        });
+    }
+}
+
+socket.on("connect", () => {
+    socket.emit("join_as_robot", ({ success }) => {
+        if (success) document.body.dataset.ready = "yes";
+    });
+});
+socket.on("joined", () => startPeer().catch(console.error));
+socket.on("signalling", async ({ sessionDescription, candidate, cameraInfo }) => {
+    try {
+        if (cameraInfo?.["hr-renegotiate"] && !sessionDescription) {
+            await startPeer(cameraInfo["hr-renegotiate"]);
+        } else if (peer && sessionDescription?.type === "answer") {
+            await peer.setRemoteDescription(sessionDescription);
+            for (const item of pendingCandidates) await peer.addIceCandidate(item);
+            pendingCandidates = [];
+        } else if (candidate && peer?.remoteDescription) {
+            await peer.addIceCandidate(candidate);
+        } else if (candidate) {
+            pendingCandidates.push(candidate);
+        }
+    } catch (error) {
+        console.error(error);
+    }
+});
+setInterval(telemetry, 1000);
+</script>
+</body>
+</html>

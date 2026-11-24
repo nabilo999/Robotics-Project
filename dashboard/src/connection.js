@@ -1,0 +1,46 @@
+const defaults = {
+  mode: "demo",
+  nav: "http://stretch.local:8080",
+  manual: "https://stretch.local",
+};
+export function settings() {
+  try {
+    return {
+      ...defaults,
+      ...JSON.parse(
+        localStorage.getItem("stretch.dashboard.connection") || "{}",
+      ),
+    };
+  } catch {
+    return defaults;
+  }
+}
+export function saveSettings(value) {
+  for (const field of ["nav", "manual"]) {
+    const url = new URL(value[field]);
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash
+    )
+      throw Error(
+        "Enter a service address including http:// or https:// and its port.",
+      );
+    value[field] = url.origin;
+  }
+  if (value.mode === "manual" && !value.manual.startsWith("https://"))
+    throw Error("Robot teleoperation requires HTTPS.");
+  localStorage.setItem("stretch.dashboard.connection", JSON.stringify(value));
+}
+export const session = settings();
+export function apiOrigin() {
+  const config = session;
+  if (config.mode === "manual")
+    throw Error("Navigation service is inactive in manual mode.");
+  return config.mode === "nav" ? config.nav : "";
+}
+export const manualOrigin = () =>
+  session.mode === "demo" ? "http://127.0.0.1:4194" : session.manual;

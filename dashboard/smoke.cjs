@@ -1,0 +1,127 @@
+// Exercise the local checkpoint with a disposable map and simulated WebRTC peer.
+const fs = require("node:fs/promises"),
+  path = require("node:path"),
+  assert = require("node:assert/strict");
+const {
+  chromium,
+} = require("../deprecated/stretch4_web_teleop/node_modules/playwright");
+(async () => {
+  const root = path.join(__dirname, "maps"),
+    fixture = await fs.mkdtemp(path.join(root, "check-"));
+  const browser = await chromium.launch({ channel: "msedge", headless: true });
+  try {
+    await fs.cp(path.join(root, "square-slowdown"), fixture, {
+      recursive: true,
+    });
+    const page = await browser.newPage({
+      viewport: { width: 1400, height: 900 },
+    });
+    const errors = [];
+    page.on("pageerror", (e) => {
+      errors.push(e.message);
+      console.error(e.message);
+    });
+    await page.addInitScript(() => {
+      window.driveSamples = [];
+      const send = RTCDataChannel.prototype.send;
+      RTCDataChannel.prototype.send = function (data) {
+        if (typeof data === "string") {
+          const m = JSON.parse(data);
+          if (m.type === "driveBase") window.driveSamples.push(m.modifier);
+        }
+        return send.apply(this, arguments);
+      };
+    });
+    await page.goto("http://127.0.0.1:5184");
+    await page
+      .getByRole("heading", { name: "Welcome to your workspace" })
+      .waitFor();
+    await page.getByRole("button", { name: /Create New Map/ }).click();
+    await page.getByLabel("Environment name").fill("Classroom");
+    await page
+      .getByRole("navigation")
+      .getByRole("button", { name: "Home" })
+      .click();
+    await page.getByRole("button", { name: "View Saved Maps", exact: true }).click();
+    const card = page
+      .locator("article")
+      .filter({ hasText: path.basename(fixture) });
+    await card.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByRole("radio", { name: /^Speed/ }).click();
+    const canvas = page.locator(".edit-page canvas").first();
+    await canvas.waitFor();
+    await page.getByRole("radio", { name: "Brush", exact: true }).click();
+    await canvas.scrollIntoViewIfNeeded();
+    const box = await canvas.boundingBox();
+    assert(box.height > 100, "editor canvas too small");
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.56, box.y + box.height * 0.52, {
+      steps: 5,
+    });
+    await page.mouse.up();
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (r) =>
+          r.request().method() === "POST" && r.url().endsWith("/layer/speed"),
+      ),
+      page.getByRole("button", { name: "Save speed layer" }).click(),
+    ]);
+    assert(response.ok());
+    console.log("Speed layer saved");
+    await page
+      .getByRole("navigation")
+      .getByRole("button", { name: "Home" })
+      .click();
+    await page.getByRole("button", { name: "Load Existing Map", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "Load Existing Map" })
+      .getByRole("button", { name: path.basename(fixture), exact: true })
+      .click();
+    await page.getByRole("heading", { name: path.basename(fixture) }).waitFor();
+    await page.getByRole("button", { name: "Connect demo peer" }).click();
+    await page.waitForFunction(
+      () => document.querySelector("video")?.videoWidth > 0,
+      null,
+      { timeout: 55000 },
+    );
+    const forward = page.getByRole("button", { name: "Forward", exact: true });
+    await forward.hover();
+    await page.mouse.down();
+    await page.waitForTimeout(400);
+    await page.mouse.up();
+    const events = await page.evaluate(() => window.driveSamples);
+    assert(events.some((m) => m.linVelX > 0));
+    assert.equal(events.at(-1).linVelX, 0);
+    await page
+      .getByRole("navigation")
+      .getByRole("button", { name: "Settings" })
+      .click();
+    await page.getByRole("button", { name: "Test connection" }).click();
+    await page.getByText(/Connection checked at/).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page
+      .getByRole("navigation")
+      .getByRole("button", { name: "Home" })
+      .click();
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    assert.deepEqual(errors, []);
+    console.log(
+      "PASS: setup, saved maps, speed-layer save, load into Control, video, hold/release, settings and mobile Home.",
+    );
+  } finally {
+    await browser.close();
+    if (
+      path.dirname(fixture) === root &&
+      path.basename(fixture).startsWith("check-")
+    )
+      await fs.rm(fixture, { recursive: true, force: true });
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

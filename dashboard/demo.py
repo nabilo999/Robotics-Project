@@ -1,0 +1,26 @@
+"""Serve Hello Robot's map storage API for the checkpoint's local demo."""
+from pathlib import Path
+import uvicorn
+from fastapi.responses import JSONResponse
+from stretch4_nav_webapp.app import create_app, load_config
+from stretch4_nav_webapp.process_manager import ProcessManager
+from stretch4_nav_webapp.robot_link import RobotLink
+
+config = load_config()
+processes = ProcessManager()
+app = create_app(config=config, maps_dir=Path(__file__).parent.resolve() / "maps",
+                 process_manager=processes,
+                 robot_link=RobotLink(processes, config, connected=False, manage_rosbridge=False))
+
+@app.middleware("http")
+async def offline_routes(request, call_next):
+    path = request.url.path
+    if path.startswith("/api/maps/") or path == "/api/maps" or (
+        request.method == "GET" and path in {"/api/status", "/api/health"}
+    ):
+        return await call_next(request)
+    return JSONResponse({"detail": "This service is the offline map library."}, status_code=409)
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=8093)
+
