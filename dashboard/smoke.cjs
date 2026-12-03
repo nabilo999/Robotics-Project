@@ -78,7 +78,7 @@ const {
       .getByRole("dialog", { name: "Load Existing Map" })
       .getByRole("button", { name: path.basename(fixture), exact: true })
       .click();
-    await page.getByRole("heading", { name: path.basename(fixture) }).waitFor();
+    await page.locator(".monitor-selected").getByText(path.basename(fixture), { exact: true }).waitFor();
     await page.getByRole("button", { name: "Connect demo peer" }).click();
     await page.waitForFunction(
       () => document.querySelector("video")?.videoWidth > 0,
@@ -86,6 +86,7 @@ const {
       { timeout: 55000 },
     );
     const forward = page.getByRole("button", { name: "Forward", exact: true });
+    await forward.click({ trial: true });
     await forward.hover();
     await page.mouse.down();
     await page.waitForTimeout(400);
@@ -93,6 +94,20 @@ const {
     const events = await page.evaluate(() => window.driveSamples);
     assert(events.some((m) => m.linVelX > 0));
     assert.equal(events.at(-1).linVelX, 0);
+    await page.getByRole("button", { name: "Patrol", exact: true }).click();
+    await page.getByText("Confirm the map position, then enable controls.").waitFor();
+    assert(await forward.isDisabled());
+    await page.getByRole("button", { name: "Enable controls" }).click();
+    await page.getByRole("button", { name: "Teleoperate", exact: true }).click();
+    await page.getByText("Connect the operator, then enable controls.").waitFor();
+    assert(await forward.isDisabled());
+    await page.getByRole("button", { name: "Enable controls" }).click();
+    await forward.click({ trial: true });
+    await page.getByRole("button", { name: "Emergency Stop", exact: true }).click();
+    await page.getByText("Runstop engaged.", { exact: true }).waitFor();
+    assert(await forward.isDisabled());
+    await page.getByRole("button", { name: "Enable controls" }).click();
+    await forward.click({ trial: true });
     await page
       .getByRole("navigation")
       .getByRole("button", { name: "Settings" })
@@ -111,7 +126,7 @@ const {
     );
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: setup, saved maps, speed-layer save, load into Control, video, hold/release, settings and mobile Home.",
+      "PASS: map editing, Monitoring video and drive, both handoffs, Emergency Stop, Settings, and mobile Home.",
     );
   } finally {
     await browser.close();

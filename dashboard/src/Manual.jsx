@@ -1,9 +1,9 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   ArrowDown,
-  RotateCcw,
-  RotateCw,
+  ArrowLeft,
+  ArrowRight,
   Square,
   Video,
 } from "lucide-react";
@@ -13,17 +13,21 @@ import { session } from "./connection";
 
 const directions = [
   [ArrowUp, "Forward", 0.1, 0],
-  [RotateCcw, "Turn left", 0, 0.25],
+  [ArrowLeft, "Turn left", 0, 0.25],
   [Square, "Stop", 0, 0],
-  [RotateCw, "Turn right", 0, -0.25],
+  [ArrowRight, "Turn right", 0, -0.25],
   [ArrowDown, "Backward", -0.1, 0],
 ];
-export default function Manual({
+export default forwardRef(function Manual({
   enabled,
+  canDrive,
+  camera,
   initialJoined = false,
   onStatus,
   onConnectionError,
-}) {
+  onMap,
+  onPose,
+}, controlRef) {
   const [joined, setJoined] = useState(initialJoined),
     [state, setState] = useState("Disconnected"),
     [ready, setReady] = useState(false);
@@ -31,12 +35,31 @@ export default function Manual({
   const video = useRef(null),
     held = useRef(null),
     robot = useRef(null),
-    permitted = useRef(false);
+    permitted = useRef(false),
+    driveEnabled = useRef(canDrive);
   function stop() {
     clearInterval(held.current?.timer);
     held.current?.action.stop();
     held.current = null;
   }
+  useImperativeHandle(controlRef, () => ({
+    stop() {
+      permitted.current = false;
+      stop();
+    },
+    setRunstop(engaged) {
+      permitted.current = false;
+      stop();
+      robot.current?.setToggle("setRunStop", engaged);
+    },
+  }), []);
+  useLayoutEffect(() => {
+    driveEnabled.current = canDrive;
+    if (!canDrive) {
+      permitted.current = false;
+      stop();
+    }
+  }, [canDrive]);
   useEffect(() => {
     if (video.current) video.current.srcObject = stream;
   }, [stream]);
@@ -44,10 +67,11 @@ export default function Manual({
     if (!joined || !enabled) return;
     let closed = false,
       homed = false,
-      stopped = true,
+      stopped = null,
       lease = false,
       battery = null,
       last = 0;
+    let grid = null;
     setState("Connecting…");
     const remote = new RemoteRobot({
       robotChannel: (msg) => {
@@ -60,15 +84,16 @@ export default function Manual({
       const live =
         peer.isLinkUp() && performance.now() - last < 2500 && last > 0;
       permitted.current =
+        driveEnabled.current &&
         (session.mode === "demo" ||
           import.meta.env.VITE_VERIFIED_BASE_TIMEOUT === "1") &&
         live &&
         homed &&
-        !stopped &&
+        stopped === false &&
         lease;
       if (!permitted.current) stop();
       setReady(permitted.current);
-      onStatus(live ? { battery, ready: permitted.current } : null);
+      onStatus(live ? { battery, ready: permitted.current, stopped, lease } : null);
       if (live)
         setState(session.mode === "demo" ? "Simulated feed" : "Live camera");
       else if (last) {
@@ -86,6 +111,20 @@ export default function Manual({
         if (m.type === "isRunStopped") stopped = m.enabled !== false;
         if (m.type === "isHomed") homed = m.value === true;
         if (m.type === "batteryState") battery = Math.round(m.percentage * 100);
+        if (m.type === "amclPose") onPose(m.message);
+        if (m.type === "occupancyGridUnavailable") {
+          grid = null;
+          onMap(null);
+        }
+        if (m.type === "occupancyGrid" && Array.isArray(m.message?.data)) {
+          const part = m.message;
+          const size = part.info?.width * part.info?.height;
+          if (!Number.isSafeInteger(size) || size <= 0 || size > 12_000_000) continue;
+          grid ??= { ...part, data: [] };
+          grid.data = grid.data.concat(part.data);
+          if (grid.data.length === size) onMap(grid);
+          if (grid.data.length >= size) grid = null;
+        }
       }
       last = performance.now();
       update();
@@ -98,7 +137,10 @@ export default function Manual({
         const s = event.streams[0];
         if (!closed && s && peer.cameraInfo[s.id] === "overhead") setStream(s);
       },
-      onMessageChannelOpen: () => peer.sendData({ type: "getRunStop" }),
+      onMessageChannelOpen: () => {
+        peer.sendData({ type: "getRunStop" });
+        peer.sendData({ type: "getOccupancyGrid" });
+      },
     });
     function reportFailure(message, guidance) {
       if (closed) return;
@@ -144,8 +186,10 @@ export default function Manual({
       setReady(false);
       setState("Disconnected");
       onStatus(null);
+      onMap(null);
+      onPose(null);
     };
-  }, [joined, enabled, onStatus, onConnectionError]);
+  }, [joined, enabled, onStatus, onConnectionError, onMap, onPose]);
   function press(linear, angular) {
     stop();
     if (!permitted.current || (!linear && !angular)) return;
@@ -159,33 +203,23 @@ export default function Manual({
     };
   }
   return (
-    <div className="manual-grid">
-      <section className="panel">
-        <div className="section-head">
-          <h2>Camera</h2>
-          <small>{state}</small>
-        </div>
-        <div className="camera">
+    <>
+      <section className="monitor-card monitor-camera">
+        <h2>Live Camera</h2>
+        {camera || <div className="camera monitor-feed">
           {stream ? (
             <video ref={video} autoPlay playsInline muted />
           ) : (
             <>
-              <Video size={32} />
-              <span>Waiting for camera stream</span>
+              <Video size={28} aria-hidden="true" />
+              <span>{enabled && joined ? state : "Camera offline"}</span>
             </>
           )}
-        </div>
+        </div>}
       </section>
-      <section className="panel">
-        <div className="section-head">
-          <h2>Manual drive</h2>
-        </div>
-        <p>
-          {enabled
-            ? "Hold a direction to move. Release to stop."
-            : "Select the Teleoperation service in Settings to drive manually."}
-        </p>
-        {session.mode === "manual" &&
+      <section className="monitor-card monitor-drive">
+        <h2>Teleoperation</h2>
+        {enabled && session.mode !== "demo" &&
           import.meta.env.VITE_VERIFIED_BASE_TIMEOUT !== "1" && (
             <p>
               Live driving awaits the robot-side command timeout check. Camera
@@ -199,7 +233,7 @@ export default function Manual({
               className={"pad-" + i}
               aria-label={label}
               title={label}
-              disabled={!ready}
+              disabled={!ready || !canDrive}
               onPointerDown={(e) => {
                 if (!e.isPrimary || e.button !== 0) return;
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -231,6 +265,6 @@ export default function Manual({
           </button>
         )}
       </section>
-    </div>
+    </>
   );
-}
+});

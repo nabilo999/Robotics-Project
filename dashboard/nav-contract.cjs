@@ -11,7 +11,7 @@ const {
     const calls = [],
       errors = [];
     page.on("pageerror", (err) => errors.push(err.message));
-    let active = null,
+    let rosFeed, active = null,
       ready = false,
       serviceConnected = false,
       connectionAccepted = false,
@@ -56,6 +56,9 @@ const {
           runstop_engaged: false,
           battery_soc: 72,
         };
+      if (pathname.endsWith("/locations")) {
+        data = { locations: [{ id: "test-point", name: "Test point", x: 1, y: 2, yaw: 0 }] };
+      }
       if (pathname.includes("/layer/"))
         data = {
           width: 2,
@@ -74,10 +77,33 @@ const {
         headers,
       });
     });
-    // Keep the upstream viewer connected to an empty simulated ROS graph.
-    await page.routeWebSocket("ws://127.0.0.1:39997/**", (ws) =>
-      ws.onMessage(() => {}),
-    );
+    // Model ROS subscription delivery separately from the Navigation HTTP fixtures.
+    await page.routeWebSocket("ws://127.0.0.1:39997/**", (ws) => {
+      const subscribed = new Set();
+      const publish = (topic, msg) => {
+        if (subscribed.has(topic)) ws.send(JSON.stringify({ op: "publish", topic, msg }));
+      };
+      rosFeed = () => {
+        publish("/joint_states", { name: [], position: [] });
+        publish("/scan_filtered", {
+          header: { frame_id: "base_footprint" },
+          ranges: [1, 1, 1], angle_min: -0.1, angle_increment: 0.1,
+          range_min: 0.1, range_max: 10,
+        });
+        publish("/amcl_pose", { pose: { pose: {
+          position: { x: 0, y: 0, z: 0 },
+          orientation: { x: 0, y: 0, z: 0, w: 1 },
+        } } });
+      };
+      ws.onMessage((data) => {
+        const message = JSON.parse(data);
+        if (message.op === "subscribe") subscribed.add(message.topic);
+        const topic = "/navigate_to_pose/_action/status";
+        if (message.op === "subscribe" && message.topic === topic) {
+          ws.send(JSON.stringify({ op: "publish", topic, msg: { status_list: [{ status: 2 }] } }));
+        }
+      });
+    });
     await page.goto("http://127.0.0.1:5184");
     const connect = page.locator('button[aria-labelledby="connect-robot-title"]');
     const wizard = page.getByRole("dialog", { name: "Connect Robot" });
@@ -123,6 +149,12 @@ const {
     await page
       .getByRole("button", { name: "Start navigation", exact: true })
       .click();
+    await page.locator(".monitor-rows").getByText("Patrolling", { exact: true }).waitFor();
+    assert(await page.getByRole("button", { name: "Set goal", exact: true }).isDisabled());
+    await page.locator(".monitor-rows").getByText(/00:00:0[1-9]/).waitFor();
+    rosFeed();
+    await page.getByRole("button", { name: "Test point", exact: true }).click();
+    await page.getByRole("button", { name: "Cancel goal", exact: true }).click();
     await page
       .getByRole("button", { name: "Stop navigation", exact: true })
       .click();
@@ -131,9 +163,11 @@ const {
     assert.equal(byPath("/api/modes/mapping/start").skip_readiness, false);
     assert.equal(byPath("/api/modes/navigation/start").map_name, "Lab");
     assert.equal(byPath("/api/modes/navigation/start").skip_readiness, false);
+    assert.deepEqual(byPath("/api/navigation/goal"), { x: 1, y: 2, yaw: 0 });
+    assert.deepEqual(byPath("/api/navigation/cancel"), {});
     assert.deepEqual(errors, []);
     console.log(
-      "PASS: guided connection, retry, disabled Connect Robot, mapping preflight, map save, and navigation lifecycle against HTTP fixtures.",
+      "PASS: guided connection, retry, disabled Connect Robot, mapping preflight, map save, goal gating, goal/cancel, and navigation lifecycle against HTTP fixtures.",
     );
   } finally {
     await browser.close();

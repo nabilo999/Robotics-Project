@@ -19,7 +19,7 @@ export function useRobotReadiness({ enabled = true, intervalMs = 2000 } = {}) {
     if (inFlight.current) return undefined;
     inFlight.current = true;
     try {
-      const r = await api('/api/robot/readiness');
+      const r = await api('/api/robot/readiness', { signal: AbortSignal.timeout(4500) });
       setReadiness(r);
       return r;
     } catch {

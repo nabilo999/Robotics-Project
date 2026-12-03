@@ -1,4 +1,3 @@
-import CameraPanel from "./vendor/nav/components/CameraPanel";
 import React, { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -30,7 +29,7 @@ import { saveSettings, session } from "./connection";
 import ConnectionDialog from "./ConnectionDialog";
 import DashboardDialog from "./DashboardDialog";
 import MapImage from "./MapImage";
-import Manual from "./Manual";
+import Monitoring from "./Monitoring";
 
 const pages = {
   Home: House,
@@ -80,8 +79,10 @@ function App() {
       });
       if (!data.ok) throw Error("Invalid backend response");
       setStatus(data);
+      return data;
     } catch {
       setStatus(null);
+      return null;
     }
   }, []);
   const library = useCallback(async () => {
@@ -105,9 +106,7 @@ function App() {
   const readiness = useRobotReadiness({ enabled: navEnabled });
   const runstop = useRunstop({ ...readiness, onError: fail });
   const robot = { ...readiness, runstop };
-  const connected = manual
-    ? !!link
-    : navEnabled && readiness.readiness?.server_ok === true;
+  const connected = !demo && (!!link || (navEnabled && readiness.readiness?.server_ok === true));
   const active = status?.active_mode;
   const running = ["navigation", "mapping"].includes(active);
   const launches = Object.entries(status?.processes || {});
@@ -484,102 +483,21 @@ function App() {
             </>
           )}
           {page === "Control" && (
-            <>
-              <h1>Control</h1>
-              {!demo && (
-                <p className="intro">
-                  {manual
-                    ? "Manual base control and robot camera."
-                    : "Localize Stretch on a saved map and choose a destination."}
-                </p>
-              )}
-              <div className="metrics">
-                {[
-                  [
-                    "Connection",
-                    demo
-                      ? link
-                        ? "Demo peer online"
-                        : "Demo · offline"
-                      : state,
-                  ],
-                  [
-                    "Battery",
-                    link?.battery != null
-                      ? link.battery + "%"
-                      : connected && readiness.readiness?.battery_soc != null
-                        ? Math.round(readiness.readiness.battery_soc) + "%"
-                        : "Unavailable",
-                  ],
-                  [
-                    "Readiness",
-                    link
-                      ? link.ready
-                        ? "Drive ready"
-                        : "Waiting"
-                      : connected
-                        ? readiness.readiness?.homed
-                          ? "Homed"
-                          : "Needs homing"
-                        : "Unavailable",
-                  ],
-                  [
-                    "Active mode",
-                    manual && link
-                      ? "Manual"
-                      : active || (status ? "Idle" : "Unavailable"),
-                  ],
-                ].map(([k, v]) => (
-                  <div key={k}>
-                    <small>{k}</small>
-                    <strong>{v}</strong>
-                  </div>
-                ))}
-              </div>
-              {(demo || manual) && (
-                <Manual
-                  key={manualAttempt}
-                  enabled
-                  initialJoined={manualAttempt > 0}
-                  onStatus={setLink}
-                  onConnectionError={setManualError}
-                />
-              )}
-              {navEnabled && active !== "navigation" && (
-                <div className="panel camera-preview">
-                  <h2>Head camera</h2>
-                  <CameraPanel rosbridgeUrl={rosURL} onError={fail} />
-                </div>
-              )}
-              {navEnabled && (
-                <RunstopButton
-                  engaged={runstop.engaged}
-                  pending={runstop.pending}
-                  onEngage={runstop.engage}
-                  onRelease={runstop.release}
-                />
-              )}
-              <div className="section-head">
-                <h2>Map &amp; navigation</h2>
-                {!running && (
-                  <button
-                    className="secondary"
-                    onClick={() => setup("Saved Maps")}
-                  >
-                    Choose map
-                  </button>
-                )}
-              </div>
-              {saved && (
-                <div className="selected-map">
-                  <MapImage name={saved} />
-                  <div>
-                    <small>Loaded environment</small>
-                    <h3>{saved}</h3>
-                  </div>
-                </div>
-              )}
-              {navEnabled && active !== "mapping" ? (
+            <Monitoring
+              demo={demo}
+              manual={manual}
+              navEnabled={navEnabled}
+              active={active}
+              saved={saved}
+              rosURL={rosURL}
+              readiness={navEnabled ? readiness.readiness : null}
+              link={link}
+              manualAttempt={manualAttempt}
+              onStatus={setLink}
+              onConnectionError={setManualError}
+              onError={fail}
+              onChooseMap={!running && !manual ? () => setup("Saved Maps") : undefined}
+              navigation={navEnabled && active !== "mapping" ? (
                 <div className="upstream working">
                   <NavigationPage
                     key={saved}
@@ -590,12 +508,8 @@ function App() {
                     dockAvailable={dockAvailable}
                   />
                 </div>
-              ) : (
-                active === "mapping" && (
-                  <p className="note">Stop mapping to start navigation.</p>
-                )
-              )}
-            </>
+              ) : null}
+            />
           )}
           {page === "Settings" && (
             <>
@@ -637,6 +551,18 @@ function App() {
                     />
                   </label>
                 )}
+                {form.mode === "nav" && (
+                  <label className="field">
+                    Teleoperation HTTPS address
+                    <input
+                      type="url"
+                      pattern="https://.*"
+                      required
+                      value={form.manual}
+                      onChange={(e) => setForm({ ...form, manual: e.target.value })}
+                    />
+                  </label>
+                )}
                 <p>
                   {form.mode === "demo"
                     ? "Edit local sample maps and connect the simulated camera peer from Control."
@@ -662,12 +588,11 @@ function App() {
                   <button
                     className="secondary"
                     onClick={async () => {
-                      await refresh();
+                      const result = await refresh();
                       await library();
-                      setTest(
-                        "Connection checked at " +
-                          new Date().toLocaleTimeString(),
-                      );
+                      setTest(result
+                        ? "Connection checked at " + new Date().toLocaleTimeString()
+                        : "Navigation API did not respond. Check its address and launcher.");
                     }}
                   >
                     Test connection

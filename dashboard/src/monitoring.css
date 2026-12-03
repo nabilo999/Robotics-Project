@@ -1,0 +1,157 @@
+.monitor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, .92fr) minmax(0, 1.35fr) minmax(0, 1.07fr);
+  grid-template-areas: "status camera map" "drive other alerts";
+  align-items: stretch;
+  gap: 16px;
+  margin: 20px 0;
+}
+.monitor-card {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid #dce5ef;
+  border-radius: 16px;
+  background: white;
+  box-shadow: 0 3px 12px #1b416508;
+}
+.monitor-card h2 {
+  margin: 0 0 16px;
+  font-size: clamp(17px, 1.55vw, 23px);
+  letter-spacing: -.045em;
+  line-height: 1.18;
+}
+.monitor-status { grid-area: status; }
+.monitor-camera { grid-area: camera; }
+.monitor-map { grid-area: map; }
+.monitor-drive { grid-area: drive; }
+.monitor-other { grid-area: other; }
+.monitor-alerts { grid-area: alerts; }
+.monitor-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 20px;
+  border-radius: 12px;
+  background: #eef3fa;
+}
+.monitor-mode button {
+  min-height: 40px;
+  padding: 5px 6px;
+  color: #244564;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.monitor-mode button[aria-pressed="true"] {
+  color: white;
+  background: #165eac;
+  opacity: 1;
+}
+.monitor-rows { margin: 0; }
+.monitor-rows div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 0;
+  border-bottom: 1px solid #e8eef5;
+  font-size: 13px;
+}
+.monitor-rows dt { color: #435a70; }
+.monitor-rows dd { margin: 0; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.monitor-card .monitor-detail { margin-bottom: 0; font-size: 12px; }
+.monitor-card .monitor-feed {
+  position: relative;
+  width: 100%;
+  height: clamp(210px, 24vw, 340px);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.monitor-map-feed { background: #edf3f8; }
+.monitor-map-feed .map-canvas,
+.monitor-map-feed .map-image,
+.monitor-empty { width: 100%; height: 100%; }
+.monitor-map-feed .map-image canvas { width: 90%; height: 86%; }
+.monitor-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  color: #5e7084;
+  font-size: 13px;
+}
+.monitor-map-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: #5e7084;
+  font-size: 12px;
+}
+.monitor-nav-camera .cam-fab { position: static; }
+.monitor-nav-camera .cam-panel {
+  position: static;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+}
+.monitor-nav-camera .cam-panel__view { flex: 1; min-height: 0; }
+.monitor-nav-camera .cam-panel__view canvas { width: 100%; height: 100%; object-fit: contain; }
+.monitor-nav-camera .cam-panel--min { height: auto; }
+.monitor-drive .pad { grid-template-columns: repeat(3, minmax(44px, 60px)); gap: 8px; }
+.monitor-drive .pad button {
+  display: grid;
+  place-items: center;
+  height: 46px;
+  color: #185fac;
+  background: #f8fbff;
+}
+.monitor-drive .pad button:not(:disabled):active,
+.monitor-drive .pad .pad-2 { background: #165eac; color: white; }
+.monitor-drive p { font-size: 12px; }
+.monitor-buttons {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.monitor-buttons button {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 10px;
+  min-height: 98px;
+  padding: 8px 4px;
+  color: #284a6a;
+  background: #f9fbfe;
+  border: 1px solid #d4e0ee;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.monitor-buttons svg { width: 24px; height: 24px; }
+.monitor-buttons .monitor-stop { color: #aa2728; background: #fff7f7; border-color: #ecc6c8; }
+.monitor-buttons .monitor-stop:hover:not(:disabled) { background: #ffebec; }
+.monitor-alerts p { font-size: 14px; }
+.monitor-enable { margin-top: 12px; }
+.monitor-selected { font-size: 13px; }
+.monitor-selected strong { margin-left: 5px; color: var(--text); }
+.monitor-navigation { margin: 16px 0; }
+.monitor-navigation summary { margin-bottom: 12px; font-weight: 600; cursor: pointer; }
+@media (max-width: 1000px) {
+  .monitor-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "status camera" "drive map" "other alerts";
+  }
+}
+@media (max-width: 650px) {
+  .monitor-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "status" "camera" "drive" "other" "map" "alerts";
+  }
+  .monitor-card { padding: 15px; }
+}

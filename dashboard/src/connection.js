@@ -1,7 +1,8 @@
+export const localStretch = import.meta.env.VITE_LOCAL_STRETCH === "1";
 const defaults = {
-  mode: "demo",
-  nav: "http://stretch.local:8080",
-  manual: "https://stretch.local",
+  mode: localStretch ? "nav" : "demo",
+  nav: localStretch ? "http://127.0.0.1:8080" : "http://stretch.local:8080",
+  manual: localStretch ? "https://localhost" : "https://stretch.local",
 };
 export function settings() {
   try {
@@ -31,7 +32,7 @@ export function saveSettings(value) {
       );
     value[field] = url.origin;
   }
-  if (value.mode === "manual" && !value.manual.startsWith("https://"))
+  if (value.mode !== "demo" && !value.manual.startsWith("https://"))
     throw Error("Robot teleoperation requires HTTPS.");
   localStorage.setItem("stretch.dashboard.connection", JSON.stringify(value));
 }

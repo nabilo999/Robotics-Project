@@ -5,7 +5,6 @@ import { useRosTopic } from '../hooks/useRosTopic';
 import { useUrdfRobot } from '../hooks/useUrdfRobot';
 import PreflightScreen from '../components/PreflightScreen';
 import MapViewer, { dockYawFromFacing } from '../components/MapViewer';
-import CameraPanel from '../components/CameraPanel';
 import {
   lookupPose,
   orientationFromYaw,
@@ -197,7 +196,7 @@ export default function NavigationPage({
   // /scan_filtered stays subscribed while navigation runs (not only when the
   // layer is shown): it doubles as the "Lidar" health signal below. The raw
   // fallback is only worth its bandwidth when the layer is visible.
-  const { data: scanFiltered } = useRosTopic(rosbridgeUrl, '/scan_filtered', 'sensor_msgs/LaserScan', {
+  const { data: scanFiltered, connected: scanConnected } = useRosTopic(rosbridgeUrl, '/scan_filtered', 'sensor_msgs/LaserScan', {
     throttleMs: 100,
     enabled: live,
   });
@@ -222,7 +221,7 @@ export default function NavigationPage({
   const { data: tfStatic } = useRosTopic(rosbridgeUrl, '/tf_static', 'tf2_msgs/TFMessage', {
     enabled: live,
   });
-  const { data: jointStates } = useRosTopic(rosbridgeUrl, '/joint_states', 'sensor_msgs/JointState', {
+  const { data: jointStates, connected: jointsConnected } = useRosTopic(rosbridgeUrl, '/joint_states', 'sensor_msgs/JointState', {
     throttleMs: 100,
     enabled: live,
   });
@@ -310,9 +309,6 @@ export default function NavigationPage({
   useEffect(() => {
     if (scanFiltered) lastSeenRef.current.scan = Date.now();
   }, [scanFiltered]);
-  useEffect(() => {
-    if (rawScan) lastSeenRef.current.scan = Date.now();
-  }, [rawScan]);
   const markLocalizedSeen = () => {
     lastSeenRef.current.mapPose = Date.now();
     if (!localizedSeenRef.current) {
@@ -615,9 +611,12 @@ export default function NavigationPage({
     }
   };
 
+  const motionReady = navActive && readiness?.server_ok === true &&
+    readiness.runstop_engaged === false && localized &&
+    jointsConnected && driverHealth === 'ok' && scanConnected && lidarHealth === 'ok';
   const sendGoal = async (pose) => {
-    if (!navActive || !localized || driverHealth !== "ok" || readiness?.runstop_engaged !== false) {
-      onError?.("Wait for localization, driver telemetry and a released runstop.");
+    if (!motionReady) {
+      onError?.("Wait for localization, current driver and LiDAR telemetry, and a released Runstop.");
       return;
     }
     onBusy?.(true);
@@ -653,7 +652,7 @@ export default function NavigationPage({
 
   // action: 'dock' | 'undock'. Both run on stretch_nav2's docking servers.
   const runDockAction = async (action) => {
-    if (!dockAvailable || !localized || !dock || dockRequesting || dockActive) return;
+    if (!dockAvailable || !motionReady || !dock || dockRequesting || dockActive) return;
     setDockRequesting(true);
     try {
       const res = await api(`/api/navigation/${action}`, { method: 'POST', body: '{}' });
@@ -1072,6 +1071,7 @@ export default function NavigationPage({
                 type="button"
                 className={`btn ${clickMode === 'goal' ? 'selected' : ''}`}
                 aria-pressed={clickMode === 'goal'}
+                disabled={!motionReady}
                 title="Arm the map: click-drag a destination and the robot drives there."
                 onClick={() => selectClickMode('goal')}
               >
@@ -1113,7 +1113,7 @@ export default function NavigationPage({
               <button
                 type="button"
                 className="btn"
-                disabled={!dockAvailable || !localized || !dock || dockActive || dockRequesting}
+                disabled={!dockAvailable || !motionReady || !dock || dockActive || dockRequesting}
                 title={
                   dock
                     ? 'Drive to the marked dock, line up and dock to charge.'
@@ -1126,7 +1126,7 @@ export default function NavigationPage({
               <button
                 type="button"
                 className="btn"
-                disabled={!dockAvailable || !localized || !dock || dockActive || dockRequesting || readiness?.plugged_in !== true}
+                disabled={!dockAvailable || !motionReady || !dock || dockActive || dockRequesting || readiness?.plugged_in !== true}
                 title={
                   readiness?.plugged_in === false
                     ? 'The robot is not on the dock.'
@@ -1370,6 +1370,7 @@ export default function NavigationPage({
                   <button
                     type="button"
                     className="goto-item__go"
+                    disabled={!motionReady}
                     onClick={() => sendGoal({ x: loc.x, y: loc.y, yaw: loc.yaw })}
                     title={`Send robot to ${loc.name}`}
                   >
@@ -1492,7 +1493,6 @@ export default function NavigationPage({
               </p>
             </div>
           ))}
-        <CameraPanel rosbridgeUrl={rosbridgeUrl} onError={onError} />
       </div>
     </>
   );

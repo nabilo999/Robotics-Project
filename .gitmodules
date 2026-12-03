@@ -1,0 +1,6 @@
+[submodule "deprecated/stretch4_nav_webapp"]
+	path = deprecated/stretch4_nav_webapp
+	url = https://github.com/hello-robot/stretch4_nav_webapp.git
+[submodule "deprecated/stretch4_web_teleop"]
+	path = deprecated/stretch4_web_teleop
+	url = https://github.com/hello-robot/stretch4_web_teleop.git

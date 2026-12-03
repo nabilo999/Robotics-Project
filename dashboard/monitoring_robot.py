@@ -1,0 +1,307 @@
+"""Stretch-side Monitoring API. Run from the robot's ROS Jazzy workspace."""
+
+import argparse
+import math
+import os
+import subprocess
+from pathlib import Path
+from threading import Lock, Thread
+from time import monotonic, sleep
+
+from fastapi import HTTPException
+from fastapi.responses import JSONResponse
+
+from monitoring_service import Monitoring, register_monitoring
+
+
+class Robot:
+    def __init__(self, app, teleop_unit):
+        import rclpy
+        from action_msgs.msg import GoalStatusArray
+        from action_msgs.srv import CancelGoal
+        from lifecycle_msgs.srv import GetState
+        from nav_msgs.msg import Odometry
+        from rclpy.context import Context
+        from rclpy.executors import SingleThreadedExecutor
+        from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+        from tf2_msgs.msg import TFMessage
+
+        self.app = app
+        self.pm = app.state.pm
+        self.link = app.state.robot_link
+        self.teleop_unit = teleop_unit
+        self.teleop_started = False
+        self.data_lock = Lock()
+        self.odom_at = self.still_from = self.localization_at = self.goal_status_at = 0
+        self.active_goal = False
+        self.context = Context()
+        rclpy.init(context=self.context)
+        self.node = rclpy.create_node("dashboard_monitoring", context=self.context)
+        self.node.create_subscription(Odometry, "/wheel_odom", self._odometry, qos_profile_sensor_data)
+        self.node.create_subscription(TFMessage, "/tf", self._localization, qos_profile_sensor_data)
+        self.node.create_subscription(GoalStatusArray, "/navigate_to_pose/_action/status", self._goals,
+                                      QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.cancel = self.node.create_client(CancelGoal, "/navigate_to_pose/_action/cancel_goal")
+        self.cancel_request = CancelGoal.Request
+        self.navigator = self.node.create_client(GetState, "/bt_navigator/get_state")
+        self.navigator_request = GetState.Request
+        self.executor = SingleThreadedExecutor(context=self.context)
+        self.executor.add_node(self.node)
+        Thread(target=self.executor.spin, daemon=True).start()
+
+    def _fresh(self, item, limit):
+        stamp = item.header.stamp
+        now = self.node.get_clock().now().nanoseconds * 1e-9
+        age = now - (stamp.sec + stamp.nanosec * 1e-9)
+        return stamp.sec > 0 and -0.1 <= age < limit
+
+    def _odometry(self, msg):
+        now = monotonic()
+        with self.data_lock:
+            if msg.child_frame_id.lstrip("/") not in ("base_link", "base_footprint") or not self._fresh(msg, 0.5):
+                self.odom_at = self.still_from = 0
+                return
+            linear, angular = msg.twist.twist.linear, msg.twist.twist.angular
+            slow = (math.hypot(linear.x, linear.y, linear.z) < 0.01 and
+                    math.hypot(angular.x, angular.y, angular.z) < 0.02)
+            if not slow:
+                self.still_from = 0
+            elif not self.still_from or now - self.odom_at > 0.5:
+                self.still_from = now
+            self.odom_at = now
+
+    def _localization(self, message):
+        if any(t.header.frame_id.lstrip("/") == "map" and
+               t.child_frame_id.lstrip("/") in ("odom", "wheel_odom", "base_link", "base_footprint") and
+               self._fresh(t, 2)
+               for t in message.transforms):
+            with self.data_lock:
+                self.localization_at = monotonic()
+
+    def _goals(self, message):
+        with self.data_lock:
+            self.active_goal = any(s.status in (1, 2, 3) for s in message.status_list)
+            self.goal_status_at = monotonic()
+
+    def stationary(self):
+        now = monotonic()
+        with self.data_lock:
+            return bool(self.still_from and now - self.odom_at < 0.5 and now - self.still_from >= 1.0)
+
+    def runstop(self, engaged):
+        from stretch4_nav_webapp.robot_status import set_runstop
+        result = set_runstop(engaged)
+        if result.get("runstop_engaged") is not engaged:
+            raise RuntimeError("The robot did not confirm the requested Runstop state.")
+        if engaged:
+            with self.data_lock:
+                self.still_from = 0
+
+    def _teleop_unit(self, command, timeout):
+        return subprocess.run(["systemctl", "--user", command, self.teleop_unit],
+                              timeout=timeout, capture_output=True, text=True)
+
+    def _unit_state(self):
+        return self._teleop_unit("is-active", 5).stdout.strip()
+
+    def source(self):
+        nav = self.pm.active_mode
+        unit = self._unit_state()
+        if nav == "mapping" or self.pm.stopping_mode:
+            raise RuntimeError("Stop mapping before switching modes.")
+        if unit == "active" and self.teleop_started and nav == "navigation":
+            raise RuntimeError("Both services are running. Stop the external launcher on Stretch.")
+        if unit == "active" and self.teleop_started:
+            return "teleoperate"
+        if unit not in ("inactive", "failed"):
+            raise RuntimeError("The Teleoperation unit is active outside this supervisor or has an unknown state.")
+        if nav == "navigation":
+            return "patrol"
+        return None
+
+    def validate_target(self, mode, map_name):
+        from stretch4_nav_webapp.paths import occupancy_yaml
+        if self.pm.active_mode == "mapping" or self.pm.stopping_mode:
+            raise HTTPException(409, "Stop mapping before switching modes.")
+        if mode == "patrol":
+            if not map_name or Path(map_name).name != map_name or map_name in (".", ".."):
+                raise HTTPException(400, "Load a saved map before selecting Patrol.")
+            if not occupancy_yaml(self.app.state.maps_dir, map_name).is_file():
+                raise HTTPException(400, "Set up the saved map before selecting Patrol.")
+
+    def cancel_motion(self, source):
+        if source != "patrol":
+            return  # Runstop has already revoked motion at the robot body server.
+        from stretch4_nav_webapp.nav_actions import cancel_docking, dock_status
+        cancel_docking()
+        if not self.cancel.wait_for_service(timeout_sec=2):
+            with self.data_lock:
+                active = self.active_goal
+            # A partially started stack may have no navigator or action status
+            # publisher. The handoff still requires stopped odometry and teardown.
+            if (not active and self.node.count_publishers("/navigate_to_pose/_action/status") == 0 and
+                    dock_status()["state"] not in ("active", "cancelling")):
+                return
+            raise RuntimeError("Nav2 did not acknowledge cancellation. Runstop is engaged.")
+        requested_at = monotonic()
+        future = self.cancel.call_async(self.cancel_request())  # Zero ID/stamp cancels all goals.
+        deadline = monotonic() + 6
+        while monotonic() < deadline:
+            if future.done():
+                reply = future.result()
+                with self.data_lock:
+                    settled = not self.active_goal
+                    if reply.return_code == 0:
+                        settled = settled and self.goal_status_at >= requested_at
+                if (reply.return_code in (0, 1) and settled and
+                        dock_status()["state"] not in ("active", "cancelling")):
+                    return
+            sleep(0.1)
+        raise RuntimeError("Navigation still reports an active goal. Runstop is engaged.")
+
+    def cancel_after_stop(self):
+        try:
+            if self.pm.active_mode == "navigation":
+                self.cancel_motion("patrol")
+        except Exception:
+            # The confirmed Runstop stays latched, and enable checks for any active goal.
+            pass
+
+    def stop_source(self, source):
+        if source == "patrol":
+            self.pm.stop_mode()
+            return
+        result = self._teleop_unit("stop", 60)
+        if result.returncode or self._unit_state() not in ("inactive", "failed"):
+            raise RuntimeError("Teleoperation failed to shut down. Runstop is engaged.")
+        self.teleop_started = False
+
+    def wait_for_driver_exit(self):
+        deadline = monotonic() + 12
+        absent_from = monotonic()
+        while monotonic() < deadline:
+            nodes = {name for name, _ in self.node.get_node_names_and_namespaces()}
+            if self.node.count_publishers("/wheel_odom") or nodes & {"stretch_driver", "bt_navigator", "controller_server"}:
+                absent_from = monotonic()
+            elif monotonic() - absent_from >= 2:
+                return
+            sleep(0.1)
+        raise RuntimeError("The previous motion stack is still present. Runstop is engaged.")
+
+    def start_source(self, mode, map_name):
+        from stretch4_nav_webapp.modes import get_mode
+        from stretch4_nav_webapp.paths import layer_paths
+        with self.data_lock:
+            self.odom_at = self.still_from = self.localization_at = self.goal_status_at = 0
+            self.active_goal = False
+        self.link.connect()
+        if mode == "teleoperate":
+            self.teleop_started = True
+            result = self._teleop_unit("start", 90)
+            if result.returncode or self._unit_state() != "active":
+                raise RuntimeError("Teleoperation failed to start. Runstop is engaged.")
+            return
+        maps = self.app.state.maps_dir
+        get_mode("navigation").start(self.app.state.ctx, map_name=map_name,
+                                     use_keepout=layer_paths(maps, map_name, "keepout")[1].is_file(),
+                                     use_speed=layer_paths(maps, map_name, "speed")[1].is_file())
+
+    def check_ready(self, mode, map_name):
+        from stretch4_nav_webapp.robot_status import get_readiness
+        from stretch4_nav_webapp.nav_actions import dock_status
+        if self.source() != mode or self.node.count_publishers("/wheel_odom") != 1 or not self.stationary():
+            raise RuntimeError("Wait for one active driver and a stationary base with fresh odometry.")
+        ready = get_readiness()
+        if ready.get("server_ok") is not True or ready.get("homed") is not True:
+            raise RuntimeError("Wait for Stretch to report ready.")
+        if mode == "patrol":
+            if not self.navigator.wait_for_service(timeout_sec=2):
+                raise RuntimeError("Wait for the Navigation service to become active.")
+            future = self.navigator.call_async(self.navigator_request())
+            deadline = monotonic() + 2
+            while not future.done() and monotonic() < deadline:
+                sleep(0.05)
+            if not future.done() or future.result().current_state.label != "active":
+                raise RuntimeError("Wait for the Navigation service to become active.")
+            with self.data_lock:
+                localized = monotonic() - self.localization_at < 3
+                active_goal = self.active_goal
+            if (self.app.state.ctx.extras.get("nav_map_name") != map_name or not localized or active_goal or
+                    dock_status()["state"] in ("active", "cancelling")):
+                raise RuntimeError("Confirm localization on the selected map and clear any active goal.")
+        if not self.stationary():
+            raise RuntimeError("Stretch no longer reports a stationary base.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", required=True, help="Stretch's trusted LAN address")
+    parser.add_argument("--teleop-unit", required=True, help="systemd user service for the Teleoperation stack")
+    parser.add_argument("--rosbridge-port", type=int, default=9091)
+    parser.add_argument("--port", type=int, default=8080)
+    args = parser.parse_args()
+    if args.teleop_unit.startswith("-") or not args.teleop_unit.endswith(".service"):
+        parser.error("--teleop-unit must name a systemd user .service")
+
+    import uvicorn
+    from starlette.concurrency import run_in_threadpool
+    from stretch4_nav_webapp.app import create_app, load_config
+    from stretch4_nav_webapp.process_manager import ProcessManager, _load_robot_env
+    from stretch4_nav_webapp.robot_link import RobotLink
+    os.environ.update(_load_robot_env())
+    unit = subprocess.run([
+        "systemctl", "--user", "show", "-p", "LoadState", "-p", "KillMode",
+        "-p", "Restart", "--", args.teleop_unit,
+    ], timeout=5, check=True, capture_output=True, text=True)
+    properties = dict(line.split("=", 1) for line in unit.stdout.splitlines() if "=" in line)
+    if properties != {"LoadState": "loaded", "KillMode": "control-group", "Restart": "no"}:
+        parser.error("The Teleoperation unit must be loaded with KillMode=control-group and Restart=no")
+    config = load_config()
+    config["rosbridge_port"] = args.rosbridge_port
+    processes = ProcessManager()
+    app = create_app(config=config, process_manager=processes,
+                     robot_link=RobotLink(processes, config, connected=False))
+    robot = Robot(app, args.teleop_unit)
+    monitor = Monitoring(robot)
+    register_monitoring(app, monitor)
+
+    @app.middleware("http")
+    async def guard_navigation(request, call_next):
+        path = request.url.path
+        status = monitor.snapshot()
+        if request.method == "POST" and not path.startswith("/api/monitoring"):
+            locked = status["phase"] != "idle"
+            patrol = status["mode"] == "patrol"
+            nav_motion = path in ("/api/navigation/goal", "/api/navigation/dock", "/api/navigation/undock",
+                                  "/api/navigation/dock/discover/start")
+            lifecycle = path.startswith("/api/modes/") or path in (
+                "/api/robot/connection", "/api/robot/home", "/api/robot/stow", "/api/robot/runstop")
+            if locked and path == "/api/robot/runstop" and (await request.json()).get("engaged") is True:
+                try:
+                    await run_in_threadpool(monitor.stop)
+                except HTTPException as error:
+                    return JSONResponse({"detail": error.detail}, status_code=error.status_code)
+                return JSONResponse({"ok": True, "runstop_engaged": True})
+            if locked and (lifecycle or (nav_motion and (not patrol or status["phase"] != "ready"))
+                           or (path.startswith("/api/camera/") and not patrol)):
+                return JSONResponse({"detail": "Use Monitoring to change robot control while the supervisor owns the stack."}, status_code=409)
+        return await call_next(request)
+
+    try:
+        uvicorn.run(app, host=args.host, port=args.port, proxy_headers=False)
+    finally:
+        try:
+            if monitor.snapshot()["phase"] != "idle":
+                try:
+                    robot.runstop(True)
+                finally:
+                    if robot.teleop_started:
+                        robot.stop_source("teleoperate")
+        finally:
+            processes.stop_all()
+            robot.executor.shutdown()
+            robot.context.try_shutdown()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { session } from "./connection";
+import { localStretch, session } from "./connection";
 import DashboardDialog from "./DashboardDialog";
 
 export default function ConnectionDialog({
@@ -126,23 +126,32 @@ export default function ConnectionDialog({
         )}
         {step === "address" && (
           <>
-            <h3>Start the service on Stretch</h3>
-            <p>
-              Put Stretch and this computer on the same network. Stop any active
-              mode and the other robot launcher before starting this service.
-            </p>
-            <p>
-              {teleoperation
-                ? "In the Teleoperation workspace on Stretch, run:"
-                : "In the ROS terminal on Stretch, run this with the robot’s network address:"}
-            </p>
-            <pre>
-              <code>
-                {teleoperation
-                  ? "./launch_interface.sh --local"
-                  : "stretch_nav_webapp --disconnected --host <robot-ip> --port 8080"}
-              </code>
-            </pre>
+            {localStretch && !teleoperation ? (
+              <>
+                <h3>Connect to local Navigation</h3>
+                <p>Leave the dashboard launcher running and use its local Navigation address.</p>
+              </>
+            ) : (
+              <>
+                <h3>Start the service on Stretch</h3>
+                <p>
+                  Put Stretch and this computer on the same network. Stop any active
+                  mode and the other robot launcher before starting this service.
+                </p>
+                <p>
+                  {teleoperation
+                    ? "In the Teleoperation workspace on Stretch, run:"
+                    : "In the ROS terminal on Stretch, run this with the robot’s network address:"}
+                </p>
+                <pre>
+                  <code>
+                    {teleoperation
+                      ? "./launch_interface.sh --local"
+                      : "stretch_nav_webapp --disconnected --host <robot-ip> --port 8080"}
+                  </code>
+                </pre>
+              </>
+            )}
             <label className="field">
               Service address
               <input
@@ -158,7 +167,9 @@ export default function ConnectionDialog({
             <p className="dialog-help">
               {teleoperation
                 ? "Use the robot’s HTTPS address and a certificate trusted by this computer."
-                : "Use the same address and port as the launcher, for example http://192.168.1.42:8080."}
+                : localStretch
+                  ? "The on-robot launcher uses http://127.0.0.1:8080."
+                  : "Use the same address and port as the launcher, for example http://192.168.1.42:8080."}
             </p>
           </>
         )}
