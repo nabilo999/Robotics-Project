@@ -1,0 +1,14 @@
+{
+  "regions": [
+    {
+      "id": 1,
+      "name": "kitchen",
+      "color": "#e6a23c"
+    },
+    {
+      "id": 2,
+      "name": "portapoty",
+      "color": "#3ecf8e"
+    }
+  ]
+}

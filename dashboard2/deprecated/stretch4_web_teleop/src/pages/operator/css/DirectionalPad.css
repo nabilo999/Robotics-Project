@@ -1,0 +1,570 @@
+.base-movement-controls {
+    /* Manual positioning of ButtonPad */
+    position: relative;
+
+    /* This defines the size of ButtonPad */
+    --size: 17vh;
+
+    /* Surface tokens are shared with FlyingGripperPad via :root --pad-* (index.css) */
+    /* This defines the width of ButtonPad's borders */
+    --border-width: var(--pad-border-width);
+
+    /* This defines the style of ButtonPad's borders */
+    --border-style: var(--pad-border-style);
+
+    /* Size of the icon */
+    --size-icon: calc(var(--size) * 0.25);
+
+    /* Size of the turn icon */
+    --size-icon-turn: calc(var(--size) * 0.2);
+
+    /* Box size for turn button */
+    --width-turn-button: calc(var(--size) / 2);
+    --height-turn-button: var(--size);
+
+    /* This is the border-color */
+    --border-color: var(--pad-border-color);
+
+    /* This provides the "glow" effect around the edges of the buttons*/
+    --box-shadow: 0px 0px calc(var(--size) / 10) 0px var(--pad-glow-color);
+}
+
+/* START More fine-grained control for buttonpad positioning */
+@media (min-height: 0px) and (max-height: 1000px) {
+    .base-movement-controls {
+        top: -12.5vh;
+    }
+}
+
+@media (min-height: 1001px) {
+    .base-movement-controls {
+        top: -14vh;
+    }
+}
+/* END More fine-grained control for buttonpad positioning */
+
+.base-movement-controls .dbutton-pad {
+    position: relative;
+    left: calc(var(--size) * 0.5);
+    bottom: 0px;
+    width: var(--size);
+    height: var(--size);
+    margin: 0 auto;
+}
+
+.button-wrapper div.button-cardinal {
+    z-index: 1;
+    position: relative;
+    display: inline-block;
+    width: var(--size) !important;
+    height: var(--size) !important;
+    background-color: transparent;
+    border: none;
+    outline: none;
+    cursor: pointer;
+    box-shadow: none;
+    padding: 0px;
+    transform-origin: 0 0;
+    mix-blend-mode: soft-light;
+    box-shadow: inset var(--box-shadow);
+    border-color: var(--border-color);
+    border-right-width: var(--border-width);
+    border-bottom-width: var(--border-width);
+    border-top-width: calc(var(--border-width) * (2 / 3));
+    border-left-width: calc(var(--border-width) * (2 / 3));
+    border-style: var(--border-style);
+    transition-property: border-color, background-color, background-size,
+        background-position, box-shadow, backdrop-filter;
+    transition-duration: 500ms;
+    transition-timing-function: ease-out;
+    rotate: -45deg;
+    /* START Create a quarter-circle shape for each button */
+    border-radius: 0 0 var(--size) 0;
+    /* END Create a quarter-circle shape for each button */
+    /* START Clip rules */
+    -webkit-clip-path: url(#clip-path);
+    clip-path: url(#clip-path);
+    /* END Clip rules */
+    touch-action: none;
+}
+
+.button-wrapper {
+    position: absolute;
+    width: 0px;
+    height: 0px;
+    overflow: visible;
+}
+
+/* Position each button by rotating it around the center */
+.button-wrapper.east div.button-cardinal {
+    transform: rotate(0deg);
+}
+
+.button-wrapper.south div.button-cardinal {
+    transform: rotate(90deg);
+}
+
+.button-wrapper.west div.button-cardinal {
+    transform: rotate(180deg);
+}
+
+.button-wrapper.north div.button-cardinal {
+    transform: rotate(270deg);
+}
+
+/* START <button> hover */
+/* :hover styles only applied to desktop devices with a "fine" pointer */
+@media (hover: hover) and (pointer: fine) {
+    .button-wrapper div.button-cardinal:hover,
+    .button-wrapper div.button-cardinal:hover span.synthetic-bottom-border {
+        z-index: 1;
+        border-top-width: 1px;
+        border-left-width: 1px;
+        mix-blend-mode: normal;
+    }
+}
+
+/* END <button> hover */
+
+/* START <button> active */
+.button-wrapper div.button-cardinal.active {
+    box-shadow: var(--pad-active-glow);
+}
+
+.button-wrapper div.button-cardinal.active,
+.button-wrapper div.button-cardinal.active span.synthetic-bottom-border {
+    mix-blend-mode: screen;
+    border-top-width: 1px;
+    border-left-width: 1px;
+}
+
+/* END <button> active */
+
+/* Collision and Limit button state styles */
+.button-wrapper div.button-cardinal.collision,
+.button-wrapper.collision div.button-cardinal,
+.button-turn-wrapper.collision {
+    mix-blend-mode: normal !important;
+    cursor: not-allowed !important;
+    filter: none !important;
+    border-style: double;
+    box-shadow: inset 0px 0px 30px 0px hsl(34deg 100% 50% / 100%) !important;
+    border-color: hsl(34deg 100% 50% / 50%) !important;
+}
+
+.button-wrapper div.button-cardinal.limit,
+.button-wrapper.limit div.button-cardinal,
+.button-turn-wrapper.limit {
+    mix-blend-mode: normal !important;
+    cursor: not-allowed !important;
+    filter: none !important;
+    box-shadow: inset 0px 0px 50px 0px hsl(0deg 100% 50% / 50%) !important;
+    border-style: none !important;
+    opacity: 1 !important;
+}
+
+.button-cardinal.collision span.synthetic-bottom-border {
+    box-shadow: 0px 0px 30px -10px hsl(34deg 100% 50% / 100%) !important;
+    border-color: hsl(34deg 100% 50% / 50%) !important;
+    border-style: double;
+}
+
+.button-cardinal.limit span.synthetic-bottom-border {
+    box-shadow: 0px 0px 30px 0px hsl(0deg 100% 50% / 50%) !important;
+    border-color: hsl(34deg 100% 50% / 75%) !important;
+}
+
+/* Ensure foreground icon buttons stay transparent so brightness filter does not
+ wash out red/orange background */
+.button-wrapper button.button-arm-gripper.collision,
+.button-wrapper button.button-arm-gripper.limit,
+.button-wrapper button.button-wrist.collision,
+.button-wrapper button.button-wrist.limit,
+.button-wrapper button.button-chevron.collision,
+.button-wrapper button.button-chevron.limit,
+.button-wrapper.collision button,
+.button-wrapper.limit button,
+.button-turn-wrapper.collision button,
+.button-turn-wrapper.limit button,
+.button-turn-wrapper.limit button:disabled,
+.button-turn-wrapper.collision button:disabled {
+    background-color: transparent !important;
+    background: transparent !important;
+    filter: none !important;
+    cursor: not-allowed !important;
+    box-shadow: none !important;
+    z-index: 10 !important;
+}
+
+/* Crisp white icon image sitting on top of the red/orange button background */
+.button-wrapper.limit img,
+.button-wrapper.collision img,
+.button-turn-wrapper.limit img,
+.button-turn-wrapper.collision img,
+button.limit img,
+button.collision img {
+    filter: var(--pad-icon-filter-idle) !important;
+    z-index: 11 !important;
+    position: relative !important;
+    opacity: 1 !important;
+}
+
+/* Grey out icons for disabled buttons */
+.base-movement-controls button:disabled img {
+    filter: saturate(0) brightness(1.5) !important;
+    opacity: 0.3 !important;
+}
+
+.button-wrapper div.button-cardinal span.synthetic-bottom-border {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: calc(var(--size) / 2);
+    height: calc(var(--size) / 2);
+    border-radius: 0 0 var(--size) 0;
+    border-color: var(--border-color);
+    border-right-width: var(--border-width);
+    border-bottom-width: var(--border-width);
+    border-style: var(--border-style);
+    box-shadow: var(--box-shadow);
+    transition-property: border-color, background-color, background-size,
+        background-position, box-shadow, backdrop-filter;
+    transition-duration: 500ms;
+    transition-timing-function: ease-out;
+}
+
+/* START Clip stuff */
+.mask {
+    position: absolute;
+    width: 0;
+    height: 0;
+}
+
+/* END Clip stuff */
+
+/* START Chevron icon */
+
+.button-wrapper .chevron-wrapper {
+    overflow: hidden;
+}
+
+.button-wrapper button.button-chevron {
+    z-index: 0;
+    position: absolute;
+    transform: translate(-50%, -50%);
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    padding: 0px;
+    height: var(--size-icon);
+    width: var(--size-icon);
+    filter: var(--pad-icon-filter-idle);
+    transition: filter 300ms ease-out;
+    background-color: transparent;
+    box-shadow: none;
+    border: none;
+    outline: none;
+    cursor: pointer;
+    touch-action: none;
+}
+
+.button-wrapper button.button-chevron img.chevron-icon {
+    width: 60px;
+    height: 60px;
+    pointer-events: none;
+}
+
+.button-wrapper.active button.button-chevron {
+    filter: var(--pad-icon-filter-active);
+}
+
+.button-wrapper.east button.button-chevron {
+    top: calc(var(--size-icon) * -1);
+    left: calc(var(--size) * 0.98 - var(--size-icon));
+    rotate: -90deg;
+}
+
+.button-wrapper.south button.button-chevron {
+    top: calc(var(--size) * 0.75);
+    left: 0px;
+    rotate: 0deg;
+}
+.button-wrapper.west button.button-chevron {
+    top: 0px;
+    left: calc(var(--size) * -0.98);
+    rotate: 90deg;
+}
+.button-wrapper.north button.button-chevron {
+    top: calc(var(--size) * -0.98);
+    left: calc(var(--size-icon) * -1.1);
+    rotate: -180deg;
+}
+
+/* END Chevron icon */
+
+/* START Bespoke Arm+Gripper dpad */
+
+/* Resting state */
+.button-wrapper button.button-arm-gripper {
+    z-index: 0;
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 0px;
+    filter: var(--pad-icon-filter-idle);
+    transition: filter 300ms ease-out;
+    background-color: transparent;
+    box-shadow: none;
+    border: none;
+    outline: none;
+    cursor: pointer;
+    touch-action: none;
+}
+
+/* Emulated :active */
+.button-wrapper.active button.button-arm-gripper {
+    filter: var(--pad-icon-filter-active);
+}
+
+.button-wrapper button.button-arm-gripper img {
+    width: var(--size-icon);
+    height: var(--size-icon);
+}
+
+.button-wrapper.north button.button-arm-gripper {
+    top: calc(var(--size) * -0.65);
+}
+.button-wrapper.south button.button-arm-gripper {
+    top: calc(var(--size) * 0.8);
+    left: 0px;
+}
+.button-wrapper.east button.button-arm-gripper {
+    top: 0;
+    left: calc(var(--size) * 0.98 - var(--size-icon));
+}
+.button-wrapper.east button.button-arm-gripper img {
+    position: relative;
+    top: calc(var(--size) / 12);
+}
+.button-wrapper.west button.button-arm-gripper {
+    top: 0px;
+    left: calc(var(--size) * -0.725);
+}
+.button-wrapper.west button.button-arm-gripper img {
+    position: relative;
+    top: calc(var(--size) / 12);
+}
+
+button.Arm.\+.Gripper.button-turn img {
+    width: 40px;
+    height: 40px;
+}
+
+/* END Bespoke Arm+Gripper dpad */
+
+/* START Bespoke Wrist dpad */
+
+/* Resting state */
+.button-wrapper button.button-wrist {
+    z-index: 0;
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 0px;
+    filter: var(--pad-icon-filter-idle);
+    transition: filter 300ms ease-out;
+    background-color: transparent;
+    box-shadow: none;
+    border: none;
+    outline: none;
+    cursor: pointer;
+    touch-action: none;
+}
+
+/* Emulated :active */
+.button-wrapper.active button.button-wrist {
+    filter: var(--pad-icon-filter-active);
+}
+
+.button-wrapper button.button-wrist img {
+    width: var(--size-icon);
+    height: var(--size-icon);
+}
+
+.button-wrapper.north button.button-wrist {
+    top: calc(var(--size) * -0.65);
+}
+.button-wrapper.south button.button-wrist {
+    top: calc(var(--size) * 0.8);
+    left: 0px;
+}
+.button-wrapper.east button.button-wrist {
+    top: 0;
+    left: calc(var(--size) * 0.98 - var(--size-icon));
+}
+.button-wrapper.east button.button-wrist img {
+    position: relative;
+    top: calc(var(--size) / 12);
+}
+.button-wrapper.west button.button-wrist {
+    top: 0px;
+    left: calc(var(--size) * -0.725);
+}
+.button-wrapper.west button.button-wrist img {
+    position: relative;
+    top: calc(var(--size) / 12);
+}
+
+button.Arm.\+.Gripper.button-turn img {
+    width: 40px;
+    height: 40px;
+}
+
+/* END Bespoke Wrist dpad */
+
+/* START Button turn */
+
+.base-movement-controls .rbutton-pad {
+    display: flex;
+    position: absolute;
+    left: calc(50% - var(--width-turn-button));
+    top: calc(var(--width-turn-button) * -1);
+}
+
+.base-movement-controls .rbutton-pad .button-turn-wrapper {
+    position: relative;
+    top: 0;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    width: var(--width-turn-button);
+    height: var(--height-turn-button);
+    padding: 0px;
+    cursor: pointer;
+    box-shadow: inset var(--box-shadow);
+    filter: var(--pad-icon-filter-idle);
+    transition: filter 300ms ease-out;
+}
+
+.base-movement-controls .rbutton-pad .button-turn-wrapper:hover {
+    mix-blend-mode: normal;
+}
+
+.base-movement-controls .rbutton-pad .button-turn-wrapper.active {
+    mix-blend-mode: screen;
+    border: var(--pad-active-border);
+    filter: var(--pad-icon-filter-active);
+}
+
+.base-movement-controls .rbutton-pad .button-turn-wrapper.rotate-left {
+    border-radius: calc(var(--size) * 0.5) 0px 0px calc(var(--size) * 0.5);
+}
+
+.base-movement-controls .rbutton-pad .button-turn-wrapper.rotate-right {
+    border-radius: 0px calc(var(--size) * 0.5) calc(var(--size) * 0.5) 0px;
+}
+
+/* Used to prevent clicking with cursor device */
+.base-movement-controls .rbutton-pad .button-turn-wrapper .click-block {
+    z-index: 1;
+    position: absolute;
+    display: inline-block;
+    top: 0;
+    left: 0;
+    width: var(--width-turn-button);
+    height: var(--height-turn-button);
+}
+
+.base-movement-controls .rbutton-pad .button-turn-wrapper button.button-turn {
+    width: var(--size-icon-turn);
+    height: var(--size-icon-turn);
+    padding: 0;
+    border: none;
+    border-radius: 0px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-color: transparent;
+    box-shadow: none;
+    outline: none;
+    filter: var(--pad-icon-filter-idle);
+    transition: filter 300ms ease-out;
+}
+.base-movement-controls
+    .rbutton-pad
+    .button-turn-wrapper
+    button.button-turn
+    img.turn-icon {
+    width: var(--size-icon-turn);
+    height: var(--size-icon-turn);
+}
+/* END Button turn */
+
+.base-movement-controls
+    .rbutton-pad
+    .button-turn-wrapper.active
+    button.button-turn {
+    filter: var(--pad-icon-filter-active);
+}
+
+.base-movement-controls
+    .rbutton-pad
+    .button-turn-wrapper
+    button.button-turn.rotate-left {
+    position: relative;
+    left: 0;
+}
+
+.base-movement-controls
+    .rbutton-pad
+    .button-turn-wrapper
+    button.button-turn.rotate-right {
+    position: relative;
+    right: 0px;
+}
+
+/* Close gripper */
+.base-movement-controls
+    .rbutton-pad
+    .button-turn-wrapper
+    button.Arm.\+.Gripper.button-turn.rotate-left {
+    /* Override dimensions */
+    width: 29px;
+    height: 69px;
+    background-size: 29px;
+}
+
+.base-movement-controls
+    .rbutton-pad
+    .button-turn-wrapper
+    button.Arm.\+.Gripper.button-turn.rotate-left {
+    position: relative;
+    left: 0px;
+}
+
+/* Open gripper */
+.base-movement-controls
+    .rbutton-pad
+    .button-turn-wrapper
+    button.Arm.\+.Gripper.button-turn.rotate-right {
+    width: 45px;
+    height: 88px;
+    background-size: 45px;
+}
+
+.base-movement-controls
+    .rbutton-pad
+    .button-turn-wrapper
+    button.Arm.\+.Gripper.button-turn.rotate-right {
+    position: relative;
+    right: 0px;
+}
+
+.base-movement-controls .rbutton-pad .line {
+    position: absolute;
+    top: 0;
+    left: calc(50% - (var(--border-width) / 2));
+    width: 0px;
+    height: var(--height-turn-button);
+    border-left: var(--border-width) var(--border-style) var(--border-color);
+    mix-blend-mode: soft-light;
+}
+
+/* END Button turn*/

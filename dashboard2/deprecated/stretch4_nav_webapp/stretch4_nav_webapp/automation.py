@@ -1,0 +1,377 @@
+"""Robot-owned, serial execution of single goals, ordered routes and exploration."""
+
+from copy import deepcopy
+import logging
+import math
+import threading
+import time
+
+log = logging.getLogger(__name__)
+
+
+class ActionRejected(RuntimeError):
+    """Nav2 explicitly declined the submitted action."""
+
+
+class MotionUnconfirmed(RuntimeError):
+    """A motion request may still be active. Require confirmation before reuse."""
+
+
+def action_result(response):
+    status = response.status
+    result = response.result
+    state = {4: "reached", 5: "cancelled", 6: "aborted"}.get(status, "unavailable")
+    code = getattr(result, "error_code", None)
+    message = getattr(result, "error_msg", None)
+    if not message:
+        message = {
+            "reached": "Goal reached.",
+            "cancelled": "Nav2 confirmed cancellation.",
+            "aborted": "Nav2 aborted the goal. See the planner and controller logs for details.",
+            "unavailable": "Nav2 returned an unknown result status.",
+        }[state]
+    return {"state": state, "status": status, "error_code": code, "error_msg": message}
+
+
+class Automation:
+    """One lock covers the motion owner, active goal and worker transitions."""
+
+    def __init__(self, robot, save, stop_stack, clock=time.monotonic):
+        self.robot = robot
+        self.save = save
+        self.stop_stack = stop_stack
+        self.clock = clock
+        self.lock = threading.RLock()
+        self.job = {"kind": None, "state": "idle"}
+        self.goal = None
+        self.history = {}
+        self.worker = None
+        self.closed = threading.Event()
+        self.interrupt_auto = threading.Event()
+
+    def run_worker(self):
+        if self.worker is None:
+            self.worker = threading.Thread(target=self._run, name="stretch-automation", daemon=True)
+            self.worker.start()
+
+    def _run(self):
+        while not self.closed.wait(0.2):
+            try:
+                self.tick()
+            except Exception:
+                log.exception("Automation worker failed")
+                with self.lock:
+                    self._finish("failed", "Automation worker failed. See the robot API log.")
+
+    def status(self):
+        with self.lock:
+            data = deepcopy(self.job)
+            if data["kind"] == "auto":
+                now = self.clock()
+                data["remaining_seconds"] = max(0, math.ceil(
+                    self.job.get("deadline", now) - now if data["state"] == "exploring"
+                    else data["remaining_seconds"]
+                ))
+                data["pause_remaining_seconds"] = max(0, math.ceil(data.get("pause_until", now) - now))
+                for field in ("deadline", "pause_until", "startup_until"):
+                    data.pop(field, None)
+            return data
+
+    @property
+    def busy(self):
+        return self.job["state"] in {
+            "starting", "driving", "exploring", "paused", "saving", "save_failed", "stop_unconfirmed"
+        }
+
+    def require_idle(self):
+        if self.busy:
+            raise RuntimeError("Finish or cancel the active robot task first.")
+
+    def goal_status(self, goal_id):
+        with self.lock:
+            goal = self.job.get("goal") or {}
+            return deepcopy(goal if goal.get("id") == goal_id else self.history.get(goal_id))
+
+    def start_navigation(self, kind, map_name, stops):
+        with self.lock:
+            self.require_idle()
+            self.robot.acknowledge_runstop()
+            issue = self.robot.issue("navigation")
+            if issue:
+                raise RuntimeError(issue)
+            self.job = {"kind": kind, "state": "driving", "map_name": map_name,
+                        "stops": deepcopy(stops), "index": 0, "results": [], "goal": None}
+            try:
+                self._submit(stops[0])
+            except ActionRejected as exc:
+                self._finish("failed", str(exc))
+                if kind == "single":
+                    raise
+            except MotionUnconfirmed as exc:
+                self.job.update(state="stop_unconfirmed", reason=str(exc))
+                raise
+            except Exception as exc:
+                self._finish("failed", str(exc))
+                raise
+            self.run_worker()
+            return self.status()
+
+    def start_auto(self, name, duration, launch):
+        with self.lock:
+            self.require_idle()
+            self.interrupt_auto.clear()
+            self.robot.acknowledge_runstop()
+            launch()
+            self.job = {"kind": "auto", "state": "starting", "map_name": name,
+                        "remaining_seconds": duration, "results": [], "goal": None,
+                        "startup_until": self.clock() + 90.0}
+            self.run_worker()
+            return self.status()
+
+    def _submit(self, stop):
+        self.job["goal"] = {"target": deepcopy(stop), "state": "submitting"}
+        try:
+            self.goal = self.robot.send(stop)
+        except ActionRejected as exc:
+            self._record({"state": "rejected", "status": None, "error_msg": str(exc)})
+            raise
+        except Exception as exc:
+            self._record({"state": "unavailable", "status": None, "error_msg": str(exc)})
+            raise
+        self.goal_started = self.last_progress = self.clock()
+        self.progress_pose = self.robot.position()
+        self.job["goal"].update(id=self.goal.id, state="accepted")
+
+    def _record(self, result):
+        entry = {**self.job["goal"], **result}
+        self.job["goal"] = entry
+        results = self.job["results"]
+        if entry.get("id") and results and results[-1].get("id") == entry["id"]:
+            results[-1] = entry
+        else:
+            self.job["results"] = (results + [entry])[-100:]
+        if entry.get("id"):
+            self.history[entry["id"]] = entry
+            if len(self.history) > 100:
+                self.history.pop(next(iter(self.history)))
+        log.info("NavigateToPose result %s", entry)
+        self.goal = None
+
+    def _cancel(self, reason):
+        self.robot.disarm()
+        if self.goal is None:
+            if self.job["state"] != "stop_unconfirmed":
+                return True
+            try:
+                self.robot.confirm_idle()
+            except RuntimeError:
+                return False
+            return True
+        try:
+            result = self.goal.cancel()
+        except Exception:
+            log.exception("Nav2 cancellation unconfirmed")
+            self.robot.emergency_stop()
+            self.job.update(state="stop_unconfirmed", reason="Nav2 did not confirm stop. Runstop requested.")
+            return False
+        self._record({**result, "stop_reason": reason})
+        return True
+
+    def _finish(self, state, reason):
+        if self._cancel(reason):
+            self.job.update(state=state, reason=reason)
+
+    def cancel(self):
+        with self.lock:
+            if self.job["kind"] == "auto" and self.busy:
+                return self.stop_save()
+            if self.busy:
+                self._finish("cancelled", "Cancelled by the operator.")
+            return self.status()
+
+    def _freeze(self):
+        if self.job["state"] == "exploring":
+            self.job["remaining_seconds"] = max(0, self.job["deadline"] - self.clock())
+
+    def pause(self, seconds):
+        if self.job["kind"] == "auto" and self.busy:
+            self.interrupt_auto.set()
+            self.robot.disarm()
+        with self.lock:
+            if self.job["kind"] != "auto" or self.job["state"] not in {"starting", "exploring", "paused"}:
+                raise RuntimeError("There is no active Auto Map session to pause.")
+            self._freeze()
+            if self._cancel("Auto Map paused."):
+                self.job.update(state="paused", pause_until=self.clock() + seconds,
+                                reason="Paused by the operator.")
+            return self.status()
+
+    def resume(self):
+        with self.lock:
+            if self.job["kind"] != "auto" or self.job["state"] != "paused":
+                raise RuntimeError("There is no paused Auto Map session.")
+            if self.clock() < self.job["pause_until"]:
+                raise RuntimeError("The pause timer is still running.")
+            self.robot.acknowledge_runstop()
+            issue = self.robot.issue("auto")
+            if issue:
+                raise RuntimeError(issue)
+            self.job.update(state="exploring", reason=None,
+                            deadline=self.clock() + self.job["remaining_seconds"])
+            self.interrupt_auto.clear()
+            return self.status()
+
+    def stop_save(self, reason="Stop & Save requested."):
+        if self.job["kind"] == "auto" and self.busy:
+            self.interrupt_auto.set()
+            self.robot.disarm()
+        with self.lock:
+            if self.job["kind"] != "auto" or not self.busy:
+                raise RuntimeError("There is no Auto Map session to save.")
+            self._freeze()
+            if not self._cancel(reason):
+                return self.status()
+            if self.job["state"] != "save_failed":
+                self.job["reason"] = reason
+            self.job["state"] = "saving"
+            try:
+                self.job["saved_map"] = self.save(self.job["map_name"])
+            except Exception as exc:
+                self.job.update(state="save_failed", save_error=str(exc))
+                log.exception("Auto Map save failed")
+            else:
+                self.job.pop("save_error", None)
+                self.job["state"] = "saved"
+                self.stop_stack()
+            return self.status()
+
+    def release_mode(self):
+        with self.lock:
+            if self.job["kind"] == "auto" and self.busy:
+                raise RuntimeError("Use Auto Map Stop & Save before switching modes.")
+            if self.busy:
+                self._finish("cancelled", "Navigation mode ended.")
+                self.require_idle()
+
+    def discard(self):
+        with self.lock:
+            if self.job["kind"] != "auto" or self.job["state"] not in {"save_failed", "paused", "stop_unconfirmed"}:
+                raise RuntimeError("Pause Auto Map or retry saving before discarding the session.")
+            if self._cancel("Auto Map discarded."):
+                self.stop_stack()
+                self.job.update(state="cancelled", reason="Auto Map discarded.")
+            return self.status()
+
+    def tick(self):
+        with self.lock:
+            state = self.job["state"]
+            kind = self.job["kind"]
+            if state not in {"starting", "exploring", "driving"}:
+                return
+            now = self.clock()
+            if self.goal is not None:
+                result = self.goal.result()
+                if result is not None:
+                    target = self.job["goal"]["target"]
+                    pose = self.robot.position()
+                    if result["state"] == "reached" and (
+                        pose is None or math.dist(pose, (target["x"], target["y"])) > 0.30
+                    ):
+                        result.update(state="aborted", stop_reason="Nav2 reported success outside the position tolerance.")
+                    self.robot.disarm()
+                    try:
+                        self.goal.confirm_stop()
+                    except RuntimeError:
+                        self.robot.emergency_stop()
+                        handle = self.goal
+                        self._record({**result, "stop_confirmed": False})
+                        self.goal = handle
+                        self.job.update(state="stop_unconfirmed", reason="Odometry did not confirm stop. Runstop requested.")
+                        return
+                    result["stop_confirmed"] = True
+                    self._record(result)
+                    if kind != "auto":
+                        if result["state"] != "reached":
+                            self._finish("failed", result.get("stop_reason") or result["error_msg"])
+                            return
+                        self.job["index"] += 1
+                        if self.job["index"] == len(self.job["stops"]):
+                            self._finish("completed", "Destination reached." if kind == "single" else "Route completed.")
+                            return
+            issue = self.robot.issue("auto" if kind == "auto" else "navigation")
+            if state == "starting":
+                if issue and now < self.job["startup_until"]:
+                    self.job["reason"] = issue
+                elif issue:
+                    self.stop_save("Auto Map could not start. " + issue)
+                else:
+                    self.job.update(state="exploring", reason=None, deadline=now + self.job["remaining_seconds"])
+                return
+            if issue:
+                if kind == "auto":
+                    self._freeze()
+                    if self._cancel(issue):
+                        self.job.update(state="paused", reason=issue, pause_until=now)
+                else:
+                    self._finish("failed", issue)
+                return
+            if kind == "auto" and now >= self.job["deadline"]:
+                self.stop_save("Active mapping time elapsed.")
+                return
+            if self.goal is not None:
+                self._monitor_goal(now)
+            elif kind == "auto":
+                self._explore()
+            else:
+                try:
+                    self._submit(self.job["stops"][self.job["index"]])
+                except MotionUnconfirmed as exc:
+                    self.job.update(state="stop_unconfirmed", reason=str(exc))
+                except (ActionRejected, RuntimeError) as exc:
+                    self._finish("failed", str(exc))
+
+    def _monitor_goal(self, now):
+        pose = self.robot.position()
+        target = self.job["goal"]["target"]
+        reason = None
+        if pose is None:
+            reason = "Localization was lost."
+        else:
+            if self.progress_pose is None or math.dist(pose, self.progress_pose) >= 0.10:
+                self.progress_pose, self.last_progress = pose, now
+            if now - self.last_progress >= 18 and math.dist(pose, (target["x"], target["y"])) > 0.30:
+                reason = "No positional progress for 18 seconds while translation was still required."
+        if now - self.goal_started >= 120:
+            reason = "Goal exceeded 120 seconds. The route may be blocked."
+        if reason:
+            if self.job["kind"] == "auto":
+                self._cancel(reason)
+            else:
+                self._finish("failed", reason)
+        elif self.job["kind"] == "auto" and not self.interrupt_auto.is_set():
+            self.robot.renew_motion()
+
+    def _explore(self):
+        if self.interrupt_auto.is_set():
+            return
+        try:
+            target = self.robot.frontier(self.job["results"], self.job["deadline"], self.interrupt_auto)
+            if self.interrupt_auto.is_set():
+                return
+            if self.clock() >= self.job["deadline"]:
+                self.stop_save("Active mapping time elapsed.")
+                return
+            if target is None:
+                self.stop_save("No more reachable frontiers within the exploration area.")
+                return
+            self._submit(target)
+            if self.clock() >= self.job["deadline"]:
+                self.stop_save("Active mapping time elapsed.")
+            elif not self.interrupt_auto.is_set():
+                self.robot.renew_motion()
+        except ActionRejected:
+            pass
+        except MotionUnconfirmed as exc:
+            self.job.update(state="stop_unconfirmed", reason=str(exc))
+        except RuntimeError as exc:
+            self.job.update(state="paused", reason=str(exc), pause_until=self.clock())

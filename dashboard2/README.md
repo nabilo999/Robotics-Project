@@ -1,0 +1,321 @@
+# Stretch 4 Dashboard 2
+
+## Install and start
+
+Run these commands on Stretch's Ubuntu desktop. The installer expects Ubuntu 24.04, ROS 2 Jazzy, and Hello Robot's installed Stretch ROS workspace. For a robot that still needs its vendor workspace, use [Hello Robot's workspace setup](https://docs.hello-robot.com/stretch4_install/docs/ros_workspace). Use the commands below as the normal Stretch user. If `git` is missing, run `sudo apt update && sudo apt install git` before cloning.
+
+```bash
+git clone --branch dashboard2 https://github.com/nabilo999/Robotics-Project.git ~/robotics-dashboard2
+cd ~/robotics-dashboard2/dashboard2
+bash setup-robot.sh
+```
+
+For an existing Dashboard 2 checkout, start with `cd ~/robotics-dashboard2/dashboard2`. The installer checks ROS and the Stretch workspace, installs missing Ubuntu packages and Node.js 22, checks the frontend against its lockfile, and prepares the system-Python virtual environment and Navigation backend. Run the same command after pulling updates. If you installed Stretch's ROS workspace somewhere other than `~/ament_ws/install`, export its setup path when installing and launching.
+
+```bash
+export STRETCH_ROS_SETUP="$HOME/path-to-stretch-workspace/install/setup.bash"
+```
+
+### Install camera detection
+
+Run the installer with the options for your robot. Camera video is included with the base setup. Basic face detection needs OpenCV, Face ID uses YuNet and SFace, and the two object models need local weights.
+
+```bash
+# Basic face detection only
+bash setup-robot.sh --face-presence
+
+# Face ID and calibrated stereo
+bash setup-robot.sh --face-id
+```
+
+To enable all detection features, put your approved general-object model at `~/stretch-vision-models/objects.onnx` (or pass its actual `.onnx` or `.pt` path). Copy your v5.2 bundle to `~/RoboticsFall2026_Model_v5.2_github` with the files below. Keep the models outside the Git checkout. If you use SSH to copy files, run `scp -r /path/to/RoboticsFall2026_Model_v5.2_github ROBOT_USER@ROBOT_HOST:~/` from the computer with the files. Use the same form with `scp` and the object model file after creating `~/stretch-vision-models` on Stretch.
+
+```text
+RoboticsFall2026_Model_v5.2_github/
+├── config.json
+├── prompts.json
+└── models/
+    ├── gun_knife_yolo11n.pt
+    └── mobileclip2_s0.safetensors
+```
+
+```bash
+bash setup-robot.sh --face-id \
+  --object-model "$HOME/stretch-vision-models/objects.onnx" \
+  --weapon-bundle "$HOME/RoboticsFall2026_Model_v5.2_github"
+```
+
+The installer downloads and verifies the two Face ID models, verifies the supplied v5.2 weights, and installs the Python runtime for the options you selected. Pass all the detection options you want to use together when changing the selection. Running `bash setup-robot.sh` with no options keeps your saved vision configuration. The launcher reads it automatically. The [YuNet license](https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/LICENSE) and [SFace license](https://github.com/opencv/opencv_zoo/blob/main/models/face_recognition_sface/LICENSE) apply to the downloaded models.
+
+### Launch on Stretch
+
+From `~/robotics-dashboard2/dashboard2`, check the body server and start the dashboard. If the status check reports it stopped, run `stretch_body_server --launch` before starting Dashboard 2. Stop active motion modes in Dashboard 1 and any standalone driver first.
+
+```bash
+stretch_body_server --status
+bash dashboard/start-dashboard.sh
+```
+
+Open [Dashboard 2](http://127.0.0.1:5185/) on Stretch. The Navigation API is `http://127.0.0.1:8081` and rosbridge uses port `9092`. Use a second terminal in the same folder for the commands below. Run `python3 dashboard/stretchctl.py --help` for the full CLI.
+
+### Check ROS on the robot
+
+Run these from the Dashboard 2 folder if setup reports missing ROS tools or to check the launch files before commissioning.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source "${STRETCH_ROS_SETUP:-$HOME/ament_ws/install/setup.bash}"
+ros2 launch stretch_nav2 offline_mapping.launch.py --show-args
+ros2 launch stretch_nav2 navigation_mppi.launch.py --show-args
+ros2 launch stretch_nav2 navigation_mppi_nav2_filters.launch.py --show-args
+ros2 launch "$PWD/deprecated/stretch4_nav_webapp/stretch4_nav_webapp/config/auto_mapping.launch.py" --show-args
+ros2 interface show nav2_msgs/action/NavigateToPose
+ros2 pkg prefix slam_toolbox
+ros2 pkg prefix nav2_collision_monitor
+```
+
+## Start and map
+
+From the repository root, run:
+
+```bash
+bash dashboard/start-dashboard.sh
+```
+
+1. Open [the dashboard](http://127.0.0.1:5185/) in the browser on Stretch. Open **Home → Connect Robot → Navigation** and use **http://127.0.0.1:8081**. Continue through **Connect** and wait for **Robot connected**. If the browser has a saved workspace, you can also set that address under **Settings → Robot · Navigation**.
+2. For a new room, choose **Create New Map**, name it and complete preflight. Start mapping and check that the live map updates. With the area clear and the physical Runstop accessible, use the gamepad to map the room. Choose **Save map → Stop mapping**.
+3. Use **Load Existing Map** to open the saved room. In **Control → Navigation setup**, choose the filters for your map, start Navigation and set the robot's pose. Confirm the map and LiDAR overlay agree with the room before requesting a goal.
+4. Stop the active mode from the dashboard before shutting it down. Press **Ctrl+C** in the launcher terminal to stop the web processes.
+
+Nav2 drives **Set goal**, checkpoint routes, and **Auto Map** through the Stretch ROS driver. The controller and its USB dongle can be unplugged for these modes. Save and stop Manual Mapping before switching to Navigation. If you started a separate gamepad teleoperation program, stop it in its terminal before starting an automated mode. The dashboard blocks starting its gamepad service during Navigation or Auto Map and cancels active automated movement if the gamepad teleoperation program appears.
+
+## Terminal connection and manual mapping
+
+The terminal tool uses the same local API and active task as the browser. Run these examples from the Dashboard 2 folder in a second terminal. The dashboard launcher must already be running. Connecting through either interface applies to both.
+
+```bash
+python3 dashboard/stretchctl.py robot connect
+python3 dashboard/stretchctl.py robot readiness
+python3 dashboard/stretchctl.py mode status
+python3 dashboard/stretchctl.py map list
+```
+
+For a manual map, start the mapping mode, drive with the gamepad, and save a new map. The saved name appears in **Load Existing Map**.
+
+```bash
+python3 dashboard/stretchctl.py mode manual-map
+python3 dashboard/stretchctl.py map save one-room-manual
+python3 dashboard/stretchctl.py mode stop
+python3 dashboard/stretchctl.py map list
+```
+
+## Timed Auto Map
+
+Choose **Create New Map → Auto Map** for timed exploration. Home and stow the robot, release Runstop, and stop previous gamepad and Teleoperation processes. Choose a new map name, a duration, and an exploration rectangle in the live SLAM `map` frame. At a fresh SLAM start, measure and enter limits relative to the robot's starting position and heading. Both the starting point and allowed route need clearance from the bounds and any keepouts. Keepout rectangles entered for this run use the same frame. Existing saved maps can have different origins.
+
+```bash
+python3 dashboard/stretchctl.py robot home
+python3 dashboard/stretchctl.py robot stow
+python3 dashboard/stretchctl.py auto start one-room-test --minutes 3 --bounds -1 -1 3 3 --keepout 2 1.8 3 3
+python3 dashboard/stretchctl.py auto status
+python3 dashboard/stretchctl.py auto watch
+python3 dashboard/stretchctl.py auto pause 1
+python3 dashboard/stretchctl.py auto resume
+python3 dashboard/stretchctl.py auto stop
+python3 dashboard/stretchctl.py auto retry-save
+```
+
+Run Home and Stow only as needed, and allow each to finish before proceeding. Pause freezes active time and requests Nav2 cancellation. When the pause ends, select **Resume** or run the terminal command to allow motion. **Stop & Save** keeps a partial map. If saving fails, the existing SLAM session stays available for **Retry save**. Use `auto discard` only to abandon an unsaved session. Ctrl+C exits the terminal status watcher. Use `auto stop` or the dashboard to stop the robot's session.
+
+## Set checkpoints and run a patrol route
+
+1. Open **Load Existing Map** and choose the map. In **Control → Navigation setup**, enable any keepout or speed layers you need and select **Start navigation**. Use **Set pose** on the map to enter Stretch's actual location and heading. Confirm the scan lines up with mapped walls.
+2. Under **Places**, select **＋ Place on map**. Click where Stretch should stop and drag in the direction it should face there. Enter a name and select **Save**. **＋ Robot's spot** saves the robot's current pose if you have already driven it to the checkpoint. Repeat for each checkpoint.
+3. Open **Saved-location route**, select each saved place and click **Add stop**. Use the arrow buttons to change the order. Click **Start route** and watch the current stop and results. Click **Cancel route** to stop.
+4. The route ends at the last checkpoint. To finish where you started, add the first checkpoint again at the end. Use intermediate checkpoints at doorways or intersections to specify which areas the route should visit. The saved locations remain with the map. You can rerun the same order with the same terminal command.
+
+Nav2 computes the path between checkpoints from the occupancy map and enabled keepout layer. To mark an area off-limits, draw it in **Edit Map → Keepout**, save the layer, and enable it when starting Navigation. Nav2 uses live LiDAR for local obstacle avoidance and replans around a newly blocked path when it finds a safe alternative. Use **Layers → Planned path**, **Global costmap**, and **Local costmap** to see what Nav2 is using. A blocked checkpoint can end the route, and the dashboard reports which stop failed. This behavior passed the Jazzy simulation. Verify it in a clear, supervised area on the physical Stretch before relying on it for a patrol.
+
+To set a checkpoint from the terminal, use `map checkpoint-add` with coordinates in the saved map frame and heading in radians. To drive the route, localize Stretch and copy the checkpoint IDs from `map locations`. Replace the examples below with the actual map, poses, and IDs. With the optional supervisor, select **Patrol** and choose **Enable controls** first, then use the route commands against the same running Navigation API.
+
+```bash
+python3 dashboard/stretchctl.py mode navigate one-room-test --keepout --speed
+python3 dashboard/stretchctl.py goal initial-pose 0 0 --yaw 0
+python3 dashboard/stretchctl.py map checkpoint-add one-room-test "Door" 1.2 0.4 --yaw 1.57
+python3 dashboard/stretchctl.py map locations one-room-test
+python3 dashboard/stretchctl.py route start one-room-test FIRST_LOCATION_ID SECOND_LOCATION_ID
+python3 dashboard/stretchctl.py route status
+python3 dashboard/stretchctl.py route watch
+python3 dashboard/stretchctl.py route cancel
+```
+
+## Adjust automated driving clearance
+
+Open **Automated driving clearance** in Navigation or on the Auto Map setup screen. Select **Use custom clearance**, enter the requested distance from the edge of Stretch to a person and to another robot, and save. Enter values from 0.10 to 2.00 meters. Use the settings between automated jobs. A saved profile applies to the next single goal, ordered route, or Auto Map run and survives a dashboard restart.
+
+```bash
+python3 dashboard/stretchctl.py clearance show
+python3 dashboard/stretchctl.py clearance set --person 0.75 --robot 0.60
+python3 dashboard/stretchctl.py clearance reset
+```
+
+The example uses the class lab's 0.75 m person clearance. LiDAR uses the larger of the two requests for all visible obstacles. In this example it uses 0.75 m. This can limit movement through narrow doors and corridors. Nav2 increases planning costs near obstacles. If filtered LiDAR reports a smaller gap than the requested distance plus a braking margin, the dashboard cancels the goal or pauses Auto Map, then checks that the robot stopped. Camera detections and face-presence settings stay informative. The installed Nav2 settings are the default. The terminal reset restores them for subsequent automated driving.
+
+### Single goals and stopped-goal results
+
+```bash
+python3 dashboard/stretchctl.py goal send 0.8 0.0 --yaw 0
+python3 dashboard/stretchctl.py goal watch GOAL_ID_FROM_SEND
+python3 dashboard/stretchctl.py goal cancel
+```
+
+Use the `--keepout` and `--speed` flags for the layers you intend to enforce. The example coordinates must describe the actual initial pose and a clear, reachable destination on the selected map. Once an unreachable route stop fails, the dashboard shows its saved location name and the submitted action's result. A readiness rejection returns HTTP 409, and a single goal declined by Nav2 returns HTTP 422 with `action_rejected`. An accepted goal returns a Nav2 UUID. Its result preserves the numeric ROS action status, Nav2 error fields when available, and the odometry stop check. The robot log contains the same result.
+
+The dashboard uses the Nav2 stack's progress checker and recovery tree. While translation remains necessary, 18 seconds without 10 cm of positional progress requests cancellation. Each goal has a 120-second limit, and the backend checks current filtered LiDAR, localization and odometry while driving. Cancellation waits up to three seconds for a terminal action response plus two seconds for stopped odometry. If the stop cannot be confirmed, the dashboard requests Runstop and blocks another motion request. Use the physical Runstop if needed.
+
+## Live camera views
+
+With Navigation or Mapping active, select **Camera** in **Live Camera** or in the map viewer. The default camera launcher starts the left, center, and right head feeds and both gripper feeds. Select an individual camera or **All cameras**. The grid requests frames at a reduced rate. Minimizing the panel releases the browser's video subscriptions. **Stop cameras** shuts down the camera processes, including streams used for detection.
+
+Start a scan under **Camera detections** and leave **Show detections on video** enabled. Each tile draws boxes, labels, and weapon or barred-face highlights from its own feed. **Alerts** lists current weapon and room-policy alerts. With `STRETCH_HEAD_STEREO=1`, choose **Calibrated head stereo** to view the rectified feed used for room placement. Its detections use those image coordinates, so they appear on the calibrated view.
+
+The WebRTC Teleoperate view can show its head and gripper tracks side by side with **All cameras**. Use **Head camera angle** to select Left, Center, or Right for the WebRTC head track. Use the Navigation camera panel for simultaneous individual head and gripper feeds.
+
+```bash
+python3 dashboard/stretchctl.py camera start
+python3 dashboard/stretchctl.py camera status
+ros2 topic list -t
+python3 dashboard/stretchctl.py camera stop
+```
+
+## Optional passive detections
+
+Follow [Install camera detection](#install-camera-detection) above. A COCO-trained object model can report people, chairs, laptops, bottles, and its other trained classes. The dashboard runs the configured object model on the selected feeds.
+
+`STRETCH_HEAD_STEREO=1` adds calibrated rectified pairs to the regular head and gripper streams. With mapping or navigation active, start the camera using the camera panel or the terminal, then choose sources under **Camera detections**. The live view and detection sources are independent.
+
+```bash
+python3 dashboard/stretchctl.py camera start
+ros2 topic list -t
+ros2 topic hz /cameras_head/stereo/left/image_rect
+python3 dashboard/stretchctl.py detect start --source head_stereo
+python3 dashboard/stretchctl.py detect status
+python3 dashboard/stretchctl.py detect watch
+python3 dashboard/stretchctl.py detect stop
+python3 dashboard/stretchctl.py camera stop
+```
+
+For **Edit Map → Rooms**, add a room, draw with Polygon or paint with Brush, and save the layer. Use **Split room** and click two points across the selected room, then rename its new half and save the room layer. The face-presence switch is saved with the room. It can also be read and changed from the terminal.
+
+```bash
+python3 dashboard/stretchctl.py map rooms one-room-test
+python3 dashboard/stretchctl.py map room-detection one-room-test 1 on
+```
+
+Face-presence hits inside assigned disabled rooms are suppressed. Unknown or ambiguous assignment shows **Zone unknown**. The right camera provides a 2D result. The stereo pair adds time-aligned depth and map-frame projection when correspondence and camera transforms are valid. Detections expire and never drive Stretch.
+
+### Face ID and room access review
+
+Open the dashboard on Stretch, connect, then start Navigation on a saved map. Use **Camera detections → Face enrollment** and enroll a clear JPEG or PNG with one consenting person. Stop Navigation and open **Edit Map → Rooms**. Select the room, open **Face access**, choose **Allow selected faces** or **Bar selected faces**, select enrollments, and save. Restart Navigation, localize Stretch, select **Head stereo pair** and **Identify enrolled faces**, then start detection. Use the **Alerts** card to review barred matches or unverified access. The room and face must both be reliably assigned for an allowed or barred label. An unmatched face in a known policy room needs review.
+
+```bash
+python3 dashboard/stretchctl.py faces enroll LabMember /absolute/path/to/consenting-photo.jpg --consent
+python3 dashboard/stretchctl.py faces list
+python3 dashboard/stretchctl.py map room-access one-room-test 1 allow_list --identity FACE_ID
+python3 dashboard/stretchctl.py camera start
+python3 dashboard/stretchctl.py detect start --source head_stereo --face-id
+python3 dashboard/stretchctl.py detect watch
+python3 dashboard/stretchctl.py detect stop
+python3 dashboard/stretchctl.py faces remove FACE_ID
+```
+
+Face ID stores labels and face embeddings locally in `.dashboard-private/faces.json` under the robot's map library. Enrollment photos are processed in memory. The browser and CLI accept enrollment on the robot's loopback API. Room access labels are for operator review. Face similarity does not establish liveness.
+
+### Multi-camera weapon review
+
+With the supplied v5.2 bundle installed, open the camera panel or start the cameras from the terminal. In **Camera detections**, select the available head cameras and **Review possible weapons**. To identify enrolled faces in the same scan, also enable Face ID and select the stereo source. For the terminal command below, add `--face-id --source head_stereo`.
+
+```bash
+python3 dashboard/stretchctl.py camera start
+python3 dashboard/stretchctl.py detect start --weapon-alerts \
+  --source left_head --source center_head --source right_head \
+  --source left_gripper --source right_gripper
+python3 dashboard/stretchctl.py detect status
+python3 dashboard/stretchctl.py detect watch
+python3 dashboard/stretchctl.py detect stop
+```
+
+The supplied weapon model reviews gun and knife candidates. Each alert names its source. A candidate must pass the crop verifier and appear in two successive, overlapping observations from that camera. The worker checks selected feeds in rotation, with more feeds and models increasing the interval between checks on each camera. The **Alerts** card shows current weapon and room policy alerts. The **Camera detections** panel lists ordinary object and person observations. Use the calibrated head stereo source for room placement. To see the alert format with sample data, open the local demo's **Control** page and click **Preview alerts**.
+
+## Physical commissioning sequence
+
+1. Create a manual map with a new name, toggle **Laser scan**, save, stop and reload. Preserve this baseline map for comparison.
+2. On the saved baseline map, test a short straight goal and one that must turn before translating. If it turns without driving, save the goal UUID, request time, action status, error text/code and odometry stop confirmation. The backend log and mode log are usually under `/tmp/stretch4_nav_webapp_mode_navigation.log` for the launch and the launcher terminal for the API.
+3. In a clear area, supervise one-room Auto Map with conservative bounds. Pause and verify the robot stops, the grid stays live and the active timer freezes. Wait for pause expiry, explicitly resume, then **Stop & Save**. Reload the saved map.
+4. Check a mapped obstacle, an introduced obstacle with a clear alternate route, a fully blocked destination and an explicit cancel. In separate terminals, check **both** costmap sources and scan freshness. Watch the actual plan and odometry along with the action result.
+5. Start a two-stop saved route. Repeat with an unreachable second stop and confirm the route stops there. With a consenting volunteer, check detection at a room boundary and across a doorway, and compare latency and host load with mapping active.
+
+```bash
+ros2 topic hz /scan_filtered
+ros2 param get /global_costmap/global_costmap obstacle_layer.scan.topic
+ros2 param get /global_costmap/global_costmap obstacle_layer.scan.marking
+ros2 param get /global_costmap/global_costmap obstacle_layer.scan.clearing
+ros2 param get /local_costmap/local_costmap voxel_layer.scan.topic
+ros2 param get /local_costmap/local_costmap voxel_layer.scan.marking
+ros2 param get /local_costmap/local_costmap voxel_layer.scan.clearing
+ros2 param get /bt_navigator default_nav_to_pose_bt_xml
+ros2 topic info -v /cmd_vel
+ros2 topic echo /wheel_odom --field twist.twist
+```
+
+If the installed tree uses different plugin names, obtain them from the costmap `plugins` parameters. Check the active tree and `/plan`, then watch the local and global maps mark and clear the test obstruction. If a plan exists but translation fails, compare `/cmd_vel_nav`, filtered `/cmd_vel`, and wheel odometry. Compare the results with the [Set goal simulation record](dashboard/IMPLEMENTATION.md#set-goal-regression).
+
+## Add Teleoperate / Patrol
+
+The optional Teleoperate / Patrol switch also needs the [upstream Teleoperation dependencies and HTTPS setup](deprecated/stretch4_web_teleop/README.md#setup--installation). Make sure the robot browser trusts the Teleoperation certificate. Then run the following from the Dashboard 2 folder to create the supervisor's local systemd unit.
+
+```bash
+teleop_dir="$PWD/deprecated/stretch4_web_teleop"
+mkdir -p "$HOME/.config/systemd/user"
+cat > "$HOME/.config/systemd/user/stretch-monitor-teleop.service" <<EOF
+[Unit]
+Description=Stretch Monitoring Teleoperation
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory="$teleop_dir"
+ExecStart=/usr/bin/bash "$teleop_dir/launch_interface.sh" --local
+Environment=PM2_HOME=%h/.pm2-stretch-monitor
+KillMode=control-group
+KillSignal=SIGINT
+Restart=no
+TimeoutStartSec=85
+TimeoutStopSec=45
+EOF
+systemctl --user daemon-reload
+```
+
+Leave the unit inactive so Dashboard 2 can start it. Stop any standalone Teleoperation or Navigation driver before starting the supervisor.
+
+```bash
+bash dashboard/start-dashboard.sh --teleop-unit stretch-monitor-teleop.service
+```
+
+In **Settings → Robot · Navigation**, keep the Navigation service at **http://127.0.0.1:8081** and set **Teleoperation HTTPS address** to the trusted origin, usually **https://localhost** on Stretch. In **Control**, choose **Teleoperate → Connect operator** to check video. To check Patrol, load the actual room map, switch to **Patrol** and confirm localization under **Navigation setup**.
+
+Keep driving locked until you have commissioned both handoffs, confirmed the physical Runstop, and measured the robot's stop behavior when the link or odometry drops. The dashboard checks state and sends zero on release while connected. Safe stopping after a lost link depends on the installed driver.
+
+## Stop the stack
+
+Finish or cancel the active route. Use **Stop & Save** to close Auto Map, and stop optional detection before shutting down the camera. Then stop Navigation or manual mapping. If the Monitoring supervisor owns a motion mode, stop it from the Monitoring panel.
+
+```bash
+python3 dashboard/stretchctl.py detect stop
+python3 dashboard/stretchctl.py camera stop
+python3 dashboard/stretchctl.py mode stop
+```
+
+Press **Ctrl+C** in the launcher terminal to stop the dashboard and its backend.
+
+[Local demo and development](dashboard/README.md) · [Implementation and verification](dashboard/IMPLEMENTATION.md)

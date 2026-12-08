@@ -1,0 +1,18 @@
+{
+    "compilerOptions": {
+        "module": "NodeNext",
+        "moduleResolution": "NodeNext",
+        "esModuleInterop": true,
+        "jsx": "react",
+        "baseUrl": ".",
+        "paths": {
+            "shared/*": ["src/shared/*"],
+            "operator/*": ["src/pages/operator/*"],
+            "robot/*": ["src/pages/robot/*"],
+            "home/*": ["src/pages/home/*"],
+            "ai-gateway/*": ["ai-gateway/*"]
+        }
+    },
+    "include": ["src/**/*"],
+    "exclude": ["node_modules", "build", "dist"]
+}

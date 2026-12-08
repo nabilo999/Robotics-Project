@@ -1,0 +1,255 @@
+import React, { useEffect, useRef, useState } from "react";
+import { Ellipsis, Mic, OctagonAlert } from "lucide-react";
+import Manual from "./Manual";
+import MonitoringMap from "./MonitoringMap";
+import CameraPanel from "./vendor/nav/components/CameraPanel";
+import { DetectionList, usePerception } from "./vendor/nav/components/PerceptionControls";
+import { api } from "./vendor/nav/api";
+import { useRosTopic } from "./vendor/nav/hooks/useRosTopic";
+import "./monitoring.css";
+
+const DEMO_ALERTS = [
+  { kind: "weapon", label: "gun", source: "left_head", zone: "Zone unknown", confidence: 0.84 },
+  { label: "face presence", source: "head_stereo", zone: "Storage", room_access: "barred",
+    face_match: { name: "Demo visitor" } },
+];
+const DEMO_BOXES = {
+  overhead: [
+    { label: "person", box: [56, 100, 236, 398], frame_size: [640, 480] },
+    { ...DEMO_ALERTS[1], box: [103, 110, 172, 187], frame_size: [640, 480] },
+    { ...DEMO_ALERTS[0], box: [430, 306, 542, 371], frame_size: [640, 480] },
+  ],
+  gripper: [
+    { label: "laptop", box: [370, 264, 543, 414], frame_size: [640, 480] },
+  ],
+};
+
+function usePatrolDuration(active) {
+  const total = useRef(0);
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!active) {
+      setElapsed(total.current);
+      return;
+    }
+    const started = performance.now();
+    const timer = setInterval(() => setElapsed(total.current + performance.now() - started), 250);
+    return () => {
+      clearInterval(timer);
+      total.current += performance.now() - started;
+    };
+  }, [active]);
+  const seconds = Math.floor(elapsed / 1000);
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((value) => String(value).padStart(2, "0")).join(":");
+}
+
+export default function Monitoring({
+  demo, manual, navEnabled, active, saved, rosURL, readiness, link,
+  manualAttempt, onStatus, onConnectionError, onError, onChooseMap, navigation,
+}) {
+  const [supervisor, setSupervisor] = useState(null);
+  const supervisorSeen = useRef(false);
+  const supervisorEpoch = useRef(0);
+  const [pending, setPending] = useState("");
+  const [stopRequested, setStopRequested] = useState(false);
+  const [stopError, setStopError] = useState("");
+  const [peerMap, setPeerMap] = useState(null);
+  const [peerPose, setPeerPose] = useState(null);
+  const [previewAlerts, setPreviewAlerts] = useState(false);
+  const controls = useRef(null);
+
+  useEffect(() => {
+    if (manual) return;
+    let closed = false;
+    let timer;
+    async function update() {
+      const epoch = supervisorEpoch.current;
+      try {
+        const data = await api("/api/monitoring", { signal: AbortSignal.timeout(1800) });
+        if (closed || epoch !== supervisorEpoch.current) return;
+        if (data?.version === 1) {
+          supervisorSeen.current = true;
+          setSupervisor(data);
+        }
+      } catch {
+        if (!closed && epoch === supervisorEpoch.current) setSupervisor(null);
+      } finally {
+        if (!closed) timer = setTimeout(update, 650);
+      }
+    }
+    update();
+    return () => { closed = true; clearTimeout(timer); };
+  }, [manual]);
+
+  const managed = supervisorSeen.current || demo;
+  const mode = supervisor?.mode ?? (!managed ? (manual ? "teleoperate" : "patrol") : null);
+  const phase = supervisor?.phase;
+  const switching = pending === "mode" || phase === "switching";
+  const usingPeer = demo || manual || mode === "teleoperate";
+  const liveNav = navEnabled && !usingPeer && active === "navigation";
+  const [perception] = usePerception(liveNav);
+  const alerts = demo ? (previewAlerts ? DEMO_ALERTS : []) : (perception?.observations || []).filter(
+    (item) => item.kind === "weapon" || ["barred", "review"].includes(item.room_access),
+  );
+  const liveMap = liveNav || (!!supervisor && navEnabled && mode === "teleoperate");
+  const stopped = supervisor?.stopped === true || link?.stopped === true || readiness?.runstop_engaged === true;
+  const canDrive = usingPeer && mode === "teleoperate" && !stopRequested && !pending &&
+    (!managed || phase === "ready") && !stopped;
+  const { data: goals, connected: goalsConnected } = useRosTopic(
+    rosURL, "/navigate_to_pose/_action/status", "action_msgs/GoalStatusArray", { enabled: liveNav },
+  );
+  const goal = goalsConnected && liveNav ? goals?.status_list?.at(-1)?.status : null;
+  const patrolling = mode === "patrol" && goal === 2 && !stopped && !switching &&
+    (!managed || phase === "ready");
+  const duration = usePatrolDuration(patrolling);
+  const battery = link?.battery ?? readiness?.battery_soc ?? supervisor?.battery;
+  let state = "Idle";
+  if (managed && !supervisor) state = "Controller unavailable";
+  else if (stopError || phase === "fault" || goal === 6) state = "Stalled";
+  else if (switching || goal === 3 || (stopRequested && !stopped)) state = "Pausing";
+  else if (stopped || phase === "waiting" || stopRequested) state = "Paused";
+  else if (patrolling) state = "Patrolling";
+  else if (mode === "teleoperate" && link) state = "Teleoperating";
+  else if (mode === "patrol" && active === "navigation") state = "Patrol ready";
+
+  async function requestMode(target) {
+    controls.current?.stop();
+    setPending("mode");
+    setStopError("");
+    supervisorEpoch.current++;
+    try {
+      const next = await api("/api/monitoring/mode", {
+        method: "POST", body: JSON.stringify({ mode: target, map_name: saved || null }),
+        signal: AbortSignal.timeout(5000),
+      });
+      supervisorEpoch.current++;
+      if (next?.version === 1) setSupervisor(next);
+    } catch (error) {
+      supervisorEpoch.current++;
+      setSupervisor(null);
+      onError(error.message);
+    } finally {
+      setPending("");
+    }
+  }
+
+  async function emergencyStop() {
+    setStopRequested(true);
+    setStopError("");
+    controls.current?.setRunstop(true);
+    supervisorEpoch.current++;
+    try {
+      if (managed) {
+        const response = await api("/api/monitoring/stop", {
+          method: "POST", body: "{}", signal: AbortSignal.timeout(35000),
+        });
+        if (response?.stopped !== true) throw new Error("Stop unconfirmed. Use Stretch’s physical Runstop.");
+        supervisorEpoch.current++;
+        setSupervisor(response);
+      } else if (navEnabled) {
+        const result = await api("/api/robot/runstop", {
+          method: "POST", body: JSON.stringify({ engaged: true }), signal: AbortSignal.timeout(35000),
+        });
+        if (result.runstop_engaged !== true) throw new Error("Stop unconfirmed. Use Stretch’s physical Runstop.");
+        await api("/api/navigation/cancel", { method: "POST", body: "{}", signal: AbortSignal.timeout(5000) });
+      }
+    } catch (error) {
+      setStopError(error.message.startsWith("Stop unconfirmed") ? error.message : "Stop unconfirmed. Use Stretch’s physical Runstop.");
+    }
+  }
+
+  async function enableControls() {
+    setPending("enable");
+    setStopError("");
+    supervisorEpoch.current++;
+    try {
+      if (managed) {
+        const response = await api("/api/monitoring/enable", {
+          method: "POST", body: "{}", signal: AbortSignal.timeout(35000),
+        });
+        supervisorEpoch.current++;
+        setSupervisor(response);
+      } else if (navEnabled) {
+        await api("/api/robot/runstop", { method: "POST", body: JSON.stringify({ engaged: false }), signal: AbortSignal.timeout(35000) });
+      } else {
+        controls.current?.setRunstop(false);
+      }
+      setStopRequested(false);
+    } catch (error) {
+      onError(error.message);
+    } finally {
+      setPending("");
+    }
+  }
+
+  const enable = managed ? phase === "waiting" && stopped : stopped && (!liveNav || ![1, 2, 3].includes(goal));
+  const showNavigation = navigation && (!managed || mode === "patrol" || supervisor?.target === "patrol");
+
+  return (
+    <>
+      <h1>Monitoring</h1>
+      <div className="monitor-grid">
+        <section className="monitor-card monitor-status">
+          <div className="monitor-mode" role="group" aria-label="Drive mode">
+            {[["teleoperate", "Teleoperate"], ["patrol", "Patrol"]].map(([value, label]) => (
+              <button key={value} type="button" aria-pressed={mode === value}
+                disabled={!supervisor || switching || !!pending || (mode === value && phase !== "fault") || active === "mapping"}
+                onClick={() => requestMode(value)}>{label}</button>
+            ))}
+          </div>
+          <h2>Patrol Status</h2>
+          <dl className="monitor-rows">
+            <div><dt>Battery</dt><dd>{battery == null ? "—" : `${Math.round(battery)}%`}</dd></div>
+            <div><dt>State</dt><dd>{state}</dd></div>
+            <div><dt>Current Destination</dt><dd>—</dd></div>
+            <div><dt>Patrol Duration</dt><dd>{duration}</dd></div>
+          </dl>
+          {(pending === "mode" || supervisor?.detail) && (
+            <p className="monitor-detail" role="status">{supervisor?.detail || "Waiting for the robot to stop…"}</p>
+          )}
+          {!supervisor && !demo && <p className="monitor-detail">Mode switching requires the robot supervisor.</p>}
+        </section>
+        <Manual key={manualAttempt} ref={controls} enabled={usingPeer} canDrive={canDrive}
+          initialJoined={manualAttempt > 0} onStatus={onStatus} onConnectionError={onConnectionError}
+          onMap={setPeerMap} onPose={setPeerPose}
+          sampleDetections={demo && previewAlerts ? DEMO_BOXES : null}
+          camera={!usingPeer && navEnabled ? (
+            <div className="camera monitor-feed monitor-nav-camera">
+              <CameraPanel rosbridgeUrl={rosURL} onError={onError} observations={perception?.observations} />
+            </div>
+          ) : undefined}
+        />
+        <MonitoringMap saved={saved} rosURL={rosURL} live={liveMap}
+          peerMap={link ? peerMap : null} peerPose={link ? peerPose : null} />
+        <section className="monitor-card monitor-other">
+          <h2>Other Controls</h2>
+          <div className="monitor-buttons">
+            <button className="monitor-stop" type="button" onClick={emergencyStop}
+              disabled={!(managed || navEnabled || link)}>
+              <OctagonAlert aria-hidden="true" />Emergency Stop
+            </button>
+            <button type="button" disabled><Mic aria-hidden="true" />Talk</button>
+            <button type="button" disabled><Ellipsis aria-hidden="true" />Other</button>
+          </div>
+          {stopRequested && !stopped && <p className="monitor-detail" role="alert">{stopError || "Stop requested · awaiting robot confirmation"}</p>}
+          {enable && <button className="secondary monitor-enable" type="button" onClick={enableControls}
+            disabled={!!pending || switching || (usingPeer && !demo && link?.lease !== true)}>Enable controls</button>}
+        </section>
+        <section className="monitor-card monitor-alerts">
+          <h2>Alerts</h2>
+          {demo && <button className="secondary" type="button" aria-pressed={previewAlerts}
+            onClick={() => setPreviewAlerts(!previewAlerts)}>Preview alerts</button>}
+          {demo && previewAlerts && <p>Simulated alerts</p>}
+          {alerts.length ? <DetectionList observations={alerts} /> : <p>No current alerts.</p>}
+        </section>
+      </div>
+      {saved && <p className="monitor-selected"><span>Loaded environment</span> <strong>{saved}</strong></p>}
+      {showNavigation ? <details className="monitor-navigation" open={!managed}>
+        <summary>Navigation setup</summary>{navigation}
+      </details> : active !== "mapping" && onChooseMap && (
+        <button className="secondary" type="button" onClick={onChooseMap}>Choose map</button>
+      )}
+    </>
+  );
+}

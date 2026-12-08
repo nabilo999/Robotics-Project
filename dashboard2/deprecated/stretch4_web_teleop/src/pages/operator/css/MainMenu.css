@@ -1,0 +1,156 @@
+.main-menu-modal-overlay {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    /* Aligns modal to the bottom */
+    justify-content: flex-end;
+    /* Centers modal horizontally */
+    align-items: center;
+    /* Semi-transparent background */
+    background-color: rgba(0, 0, 0, 0.6);
+    /* Ensure it's on top */
+    z-index: 1000;
+    opacity: 0;
+    /* --animation-timing-function is defined in ActionMode.css, ensure it's accessible or redefine here */
+    transition: opacity 300ms 200ms var(--anim-timing-ease-out-silky);
+    backdrop-filter: blur(2px);
+}
+
+.main-menu-modal-overlay.enter {
+    animation: modal-fade-in 150ms var(--anim-timing-ease-out-silky) forwards;
+    animation-delay: 200ms;
+    /* Delay fade-in of overlay slightly less or same as modal */
+}
+
+.main-menu-modal-overlay.exit {
+    animation: modal-fade-out 150ms var(--anim-timing-ease-out-silky) forwards;
+}
+
+.main-menu-modal-content-wrapper {
+    text-align: left;
+    color: #fff;
+    width: 100%;
+    max-width: 600px;
+    border-top-left-radius: 16px;
+    border-top-right-radius: 16px;
+    box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.3);
+    box-sizing: border-box;
+    background-color: hsl(204 50% 12.5% / 1);
+}
+
+.main-menu-modal-content-wrapper.enter {
+    animation: modal-slide-up 400ms var(--anim-timing-ease-out-silky) forwards;
+    animation-delay: 200ms;
+}
+
+.main-menu-modal-content-wrapper.exit {
+    animation: modal-slide-down 250ms var(--anim-timing-ease-out-silky) forwards;
+}
+
+.main-menu-modal-subtitle {
+    color: hsl(204, 86%, 47%);
+    font-size: 12px;
+    text-transform: uppercase;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+
+.main-menu-modal-close-button {
+    width: 60px;
+    height: 40px;
+    background-color: hsl(204, 50%, 10%);
+    box-shadow: none;
+    outline: none;
+    user-select: none;
+    border: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 14px;
+}
+
+.main-menu-modal-close-button:hover {
+    background-color: hsl(204, 50%, 20%);
+}
+
+.main-menu-modal-close-button:active {
+    background-color: hsl(204, 50%, 5%);
+}
+
+.main-menu-modal-close-button svg {
+    display: block;
+}
+
+.main-menu-modal-close-button svg path {
+    stroke: hsl(204, 95%, 80%);
+}
+
+.main-menu-modal-body {
+    padding: 0 20px 20px;
+}
+
+.main-menu-modal-content-wrapper:has(.main-menu-modal-footer)
+    .main-menu-modal-body {
+    padding-bottom: 0;
+}
+
+.main-menu-modal-footer {
+    display: flex;
+    width: 100%;
+    margin-top: 12px;
+    padding: 0 20px 20px;
+}
+
+/* Match the scene pager buttons: same fill, brand blue label. */
+.main-menu-modal-footer .btn-tertiary,
+.main-menu-modal-footer .btn-tertiary:hover,
+.main-menu-modal-footer .btn-tertiary:active {
+    background-color: hsl(204deg 30% 20%) !important;
+    color: var(--blue);
+}
+
+/* Keyframes for modal animations */
+@keyframes modal-fade-in {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes modal-fade-out {
+    from {
+        opacity: 1;
+    }
+
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes modal-slide-up {
+    from {
+        transform: translateY(100%);
+    }
+
+    to {
+        transform: translateY(0);
+    }
+}
+
+@keyframes modal-slide-down {
+    from {
+        transform: translateY(0);
+    }
+
+    to {
+        transform: translateY(100%);
+    }
+}

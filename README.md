@@ -1,5 +1,7 @@
 # Robotics Detection Model v5.2
 
+For the Stretch 4 dashboard, see [Dashboard 2 setup and robot commands](dashboard2/README.md).
+
 Run the detector:
 
 ```bash
