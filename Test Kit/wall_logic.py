@@ -2,7 +2,7 @@
 import math
 
 
-def sample_is_fresh(received_at, stamp_seconds, now_monotonic, now_ros, max_age=0.5):
+def sample_is_fresh(received_at, stamp_seconds, now_monotonic, now_ros, max_age=1.5):
     """Check both reception time and acquisition time (same host/ROS clock)."""
     values = (received_at, stamp_seconds, now_monotonic, now_ros, max_age)
     return (

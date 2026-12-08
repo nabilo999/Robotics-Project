@@ -2,16 +2,21 @@ export const localStretch = import.meta.env.VITE_LOCAL_STRETCH === "1";
 const defaults = {
   mode: localStretch ? "nav" : "demo",
   nav: localStretch ? "http://127.0.0.1:8080" : "http://stretch.local:8080",
-  manual: localStretch ? "https://localhost" : "https://stretch.local",
+  manual: localStretch ? "https://localhost:8443" : "https://stretch.local",
 };
 export function settings() {
   try {
-    return {
+    const config = {
       ...defaults,
       ...JSON.parse(
         localStorage.getItem("stretch.dashboard.connection") || "{}",
       ),
     };
+    if (localStretch && config.mode === "nav" && config.nav === defaults.nav &&
+        ["https://localhost", "https://localhost/"].includes(config.manual)) {
+      config.manual = defaults.manual;
+    }
+    return config;
   } catch {
     return defaults;
   }
@@ -37,6 +42,7 @@ export function saveSettings(value) {
   localStorage.setItem("stretch.dashboard.connection", JSON.stringify(value));
 }
 export const session = settings();
+export const localSupervisor = localStretch && session.mode === "nav" && session.nav === defaults.nav;
 export function apiOrigin() {
   const config = session;
   if (config.mode === "manual")

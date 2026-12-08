@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Ellipsis, Mic, OctagonAlert } from "lucide-react";
+import Soundboard from "./Soundboard";
+import { Mic, OctagonAlert } from "lucide-react";
 import Manual from "./Manual";
 import MonitoringMap from "./MonitoringMap";
 import CameraPanel from "./vendor/nav/components/CameraPanel";
+import { localSupervisor } from "./connection";
 import { api } from "./vendor/nav/api";
 import { useRosTopic } from "./vendor/nav/hooks/useRosTopic";
 import "./monitoring.css";
@@ -64,7 +66,7 @@ export default function Monitoring({
     return () => { closed = true; clearTimeout(timer); };
   }, [manual]);
 
-  const managed = supervisorSeen.current || demo;
+  const managed = localSupervisor || supervisorSeen.current || demo;
   const mode = supervisor?.mode ?? (!managed ? (manual ? "teleoperate" : "patrol") : null);
   const phase = supervisor?.phase;
   const switching = pending === "mode" || phase === "switching";
@@ -78,7 +80,8 @@ export default function Monitoring({
     rosURL, "/navigate_to_pose/_action/status", "action_msgs/GoalStatusArray", { enabled: liveNav },
   );
   const goal = goalsConnected && liveNav ? goals?.status_list?.at(-1)?.status : null;
-  const patrolling = mode === "patrol" && goal === 2 && !stopped && !switching &&
+  const routeActive = supervisor?.route_active === true;
+  const patrolling = mode === "patrol" && (routeActive || goal === 2) && !stopped && !switching &&
     (!managed || phase === "ready");
   const duration = usePatrolDuration(patrolling);
   const battery = link?.battery ?? readiness?.battery_soc ?? supervisor?.battery;
@@ -115,7 +118,8 @@ export default function Monitoring({
   async function emergencyStop() {
     setStopRequested(true);
     setStopError("");
-    controls.current?.setRunstop(true);
+    if (managed) controls.current?.stop();
+    else controls.current?.setRunstop(true);
     supervisorEpoch.current++;
     try {
       if (managed) {
@@ -161,6 +165,22 @@ export default function Monitoring({
     }
   }
 
+  async function startPatrol() {
+    setPending("patrol");
+    supervisorEpoch.current++;
+    try {
+      const response = await api("/api/monitoring/patrol", {
+        method: "POST", body: "{}", signal: AbortSignal.timeout(5000),
+      });
+      supervisorEpoch.current++;
+      setSupervisor(response);
+    } catch (error) {
+      onError(error.message);
+    } finally {
+      setPending("");
+    }
+  }
+
   const enable = managed ? phase === "waiting" && stopped : stopped && (!liveNav || ![1, 2, 3].includes(goal));
   const showNavigation = navigation && (!managed || mode === "patrol" || supervisor?.target === "patrol");
 
@@ -180,16 +200,24 @@ export default function Monitoring({
           <dl className="monitor-rows">
             <div><dt>Battery</dt><dd>{battery == null ? "—" : `${Math.round(battery)}%`}</dd></div>
             <div><dt>State</dt><dd>{state}</dd></div>
-            <div><dt>Current Destination</dt><dd>—</dd></div>
+            <div><dt>Current Destination</dt><dd>{supervisor?.destination || "—"}</dd></div>
             <div><dt>Patrol Duration</dt><dd>{duration}</dd></div>
           </dl>
           {(pending === "mode" || supervisor?.detail) && (
             <p className="monitor-detail" role="status">{supervisor?.detail || "Waiting for the robot to stop…"}</p>
           )}
           {!supervisor && !demo && <p className="monitor-detail">Mode switching requires the robot supervisor.</p>}
+          {!demo && mode === "patrol" && phase === "ready" && (
+            <button type="button" className="secondary"
+              disabled={!!pending || stopRequested || stopped || (!routeActive && [1, 2, 3].includes(goal))}
+              onClick={routeActive ? emergencyStop : startPatrol}>
+              {routeActive ? "Stop patrol" : "Start patrol route"}
+            </button>
+          )}
         </section>
-        <Manual key={manualAttempt} ref={controls} enabled={usingPeer} canDrive={canDrive}
-          initialJoined={manualAttempt > 0} onStatus={onStatus} onConnectionError={onConnectionError}
+        <Manual key={`${manualAttempt}:${mode}`} ref={controls} enabled={usingPeer} canDrive={canDrive}
+          supervisorLease={!demo && managed ? supervisor?.lease : null}
+          initialJoined={manualAttempt > 0 || (!demo && managed && mode === "teleoperate")} onStatus={onStatus} onConnectionError={onConnectionError}
           onMap={setPeerMap} onPose={setPeerPose}
           camera={!usingPeer && navEnabled ? (
             <div className="camera monitor-feed monitor-nav-camera">
@@ -207,11 +235,13 @@ export default function Monitoring({
               <OctagonAlert aria-hidden="true" />Emergency Stop
             </button>
             <button type="button" disabled><Mic aria-hidden="true" />Talk</button>
-            <button type="button" disabled><Ellipsis aria-hidden="true" />Other</button>
+            <Soundboard />
           </div>
           {stopRequested && !stopped && <p className="monitor-detail" role="alert">{stopError || "Stop requested · awaiting robot confirmation"}</p>}
           {enable && <button className="secondary monitor-enable" type="button" onClick={enableControls}
-            disabled={!!pending || switching || (usingPeer && !demo && link?.lease !== true)}>Enable controls</button>}
+            disabled={!!pending || switching || (usingPeer && !demo && link?.lease !== true)}>
+            {mode === "patrol" && managed && !demo ? "Enable patrol" : "Enable controls"}
+          </button>}
         </section>
         <section className="monitor-card monitor-alerts">
           <h2>Alerts</h2>

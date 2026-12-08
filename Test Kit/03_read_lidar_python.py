@@ -9,7 +9,7 @@ def main():
     args = parser.parse_args()
     if args.frames <= 0:
         parser.error("--frames must be positive")
-    from pyhesai_wrapper import stream_lidar_left
+    from stretch4_pyhesai_wrapper import stream_lidar_left
 
     print("Opening left LiDAR. Stop other LiDAR readers first. Ctrl+C to exit.")
     print("Raw sensor coordinates are NOT the robot's forward/left coordinates.")

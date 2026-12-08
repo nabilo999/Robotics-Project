@@ -9,7 +9,11 @@ import {
 } from "lucide-react";
 import { RemoteRobot } from "shared/remoterobot";
 import { WebRTCConnection } from "shared/webrtcconnections";
-import { session } from "./connection";
+import { localSupervisor, manualOrigin, session } from "./connection";
+
+const baseDriveConfigured = session.mode === "demo" ||
+  (localSupervisor && manualOrigin() === "https://localhost:8443" && import.meta.env.LOCAL_WHEEL_WATCHDOGS) ||
+  import.meta.env.VITE_VERIFIED_BASE_TIMEOUT === "1";
 
 const directions = [
   [ArrowUp, "Forward", 0.1, 0],
@@ -21,6 +25,7 @@ const directions = [
 export default forwardRef(function Manual({
   enabled,
   canDrive,
+  supervisorLease,
   camera,
   initialJoined = false,
   onStatus,
@@ -30,13 +35,16 @@ export default forwardRef(function Manual({
 }, controlRef) {
   const [joined, setJoined] = useState(initialJoined),
     [state, setState] = useState("Disconnected"),
+    [guidance, setGuidance] = useState(""),
     [ready, setReady] = useState(false);
+  const [speedScale, setSpeedScale] = useState(1);
   const [stream, setStream] = useState(null);
   const video = useRef(null),
     held = useRef(null),
     robot = useRef(null),
     permitted = useRef(false),
-    driveEnabled = useRef(canDrive);
+    driveEnabled = useRef(canDrive),
+    driverLease = useRef(supervisorLease);
   function stop() {
     clearInterval(held.current?.timer);
     held.current?.action.stop();
@@ -60,6 +68,13 @@ export default forwardRef(function Manual({
       stop();
     }
   }, [canDrive]);
+  useLayoutEffect(() => {
+    driverLease.current = supervisorLease;
+    if (supervisorLease && !supervisorLease.available) {
+      permitted.current = false;
+      stop();
+    }
+  }, [supervisorLease]);
   useEffect(() => {
     if (video.current) video.current.srcObject = stream;
   }, [stream]);
@@ -73,6 +88,7 @@ export default forwardRef(function Manual({
       last = 0;
     let grid = null;
     setState("Connecting…");
+    setGuidance("");
     const remote = new RemoteRobot({
       robotChannel: (msg) => {
         if (peer.isLinkUp()) peer.sendData(msg);
@@ -83,20 +99,23 @@ export default forwardRef(function Manual({
       if (closed) return;
       const live =
         peer.isLinkUp() && performance.now() - last < 2500 && last > 0;
+      const observed = driverLease.current;
+      const leaseAvailable = observed ? observed.available === true : lease;
+      if (observed) remote.sensors.setLeaseStatus(observed.holder || "", leaseAvailable);
       permitted.current =
         driveEnabled.current &&
-        (session.mode === "demo" ||
-          import.meta.env.VITE_VERIFIED_BASE_TIMEOUT === "1") &&
+        baseDriveConfigured &&
         live &&
         homed &&
         stopped === false &&
-        lease;
+        leaseAvailable;
       if (!permitted.current) stop();
       setReady(permitted.current);
-      onStatus(live ? { battery, ready: permitted.current, stopped, lease } : null);
-      if (live)
+      onStatus(live ? { battery, ready: permitted.current, stopped, lease: leaseAvailable } : null);
+      if (live) {
+        setGuidance("");
         setState(session.mode === "demo" ? "Simulated feed" : "Live camera");
-      else if (last) {
+      } else if (last) {
         setState("Connection lost");
         setStream(null);
       }
@@ -146,13 +165,14 @@ export default forwardRef(function Manual({
       if (closed) return;
       clearTimeout(timeout);
       setState(message);
+      setGuidance(guidance);
       onConnectionError?.(message + ". " + guidance);
     }
     const timeout = setTimeout(() => {
       if (!peer.isLinkUp() || !last) {
         reportFailure(
           "Service unavailable",
-          "Check the robot address, Teleoperation launcher, and HTTPS certificate.",
+          `Check that your browser trusts the certificate at ${manualOrigin()}/operator and reconnect.`,
         );
       }
     }, 12000);
@@ -193,7 +213,7 @@ export default forwardRef(function Manual({
   function press(linear, angular) {
     stop();
     if (!permitted.current || (!linear && !angular)) return;
-    const action = robot.current.driveBase(linear, 0, angular);
+    const action = robot.current.driveBase(linear * speedScale, 0, angular * speedScale);
     held.current = {
       action,
       timer: setInterval(() => {
@@ -218,9 +238,23 @@ export default forwardRef(function Manual({
         </div>}
       </section>
       <section className="monitor-card monitor-drive">
-        <h2>Teleoperation</h2>
-        {enabled && session.mode !== "demo" &&
-          import.meta.env.VITE_VERIFIED_BASE_TIMEOUT !== "1" && (
+        <div className="drive-heading">
+          <h2>Teleoperation</h2>
+          <label>Speed
+            <select value={speedScale} onChange={(event) => {
+              stop();
+              setSpeedScale(Number(event.target.value));
+            }}>
+              <option value={0.25}>25%</option>
+              <option value={0.5}>50%</option>
+              <option value={1}>100%</option>
+              <option value={1.5}>150%</option>
+              <option value={2}>200%</option>
+              <option value={3}>300%</option>
+            </select>
+          </label>
+        </div>
+        {enabled && !baseDriveConfigured && (
             <p>
               Live driving awaits the robot-side command timeout check. Camera
               and status are available.
@@ -255,6 +289,7 @@ export default forwardRef(function Manual({
             </button>
           ))}
         </div>
+        {enabled && joined && guidance && <p role="status">{guidance}</p>}
         {enabled && (
           <button className="secondary" onClick={() => setJoined(!joined)}>
             {joined

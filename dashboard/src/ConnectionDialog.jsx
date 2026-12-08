@@ -119,7 +119,9 @@ export default function ConnectionDialog({
                 }
               >
                 <option value="nav">Navigation · Mapping and goals</option>
-                <option value="manual">Teleoperation · Camera and manual driving</option>
+                {(!localStretch || session.mode === "manual") && (
+                  <option value="manual">Teleoperation · Camera and manual driving</option>
+                )}
               </select>
             </label>
           </>
@@ -128,8 +130,8 @@ export default function ConnectionDialog({
           <>
             {localStretch && !teleoperation ? (
               <>
-                <h3>Connect to local Navigation</h3>
-                <p>Leave the dashboard launcher running and use its local Navigation address.</p>
+                <h3>Connect to the local dashboard</h3>
+                <p>Leave the dashboard launcher running. Open Control after connecting to switch between Teleoperate and Patrol.</p>
               </>
             ) : (
               <>
@@ -146,7 +148,7 @@ export default function ConnectionDialog({
                 <pre>
                   <code>
                     {teleoperation
-                      ? "./launch_interface.sh --local"
+                      ? "./launch_interface.sh"
                       : "stretch_nav_webapp --disconnected --host <robot-ip> --port 8080"}
                   </code>
                 </pre>

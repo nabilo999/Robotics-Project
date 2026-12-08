@@ -4,9 +4,9 @@ For the HDMI setup, run the dashboard directly on Stretch's Ubuntu desktop. Home
 
 ## Run on Stretch
 
-Follow the [on-robot quickstart](ROBOT-QUICKSTART.md) for first-time dependency setup. Then run `bash dashboard/start-dashboard.sh` from the repository root and open **http://127.0.0.1:5184/** in Stretch's browser. The launcher starts the dashboard and a disconnected Navigation backend. Stop both from the launcher terminal with Ctrl+C.
+Follow the [on-robot quickstart](ROBOT-QUICKSTART.md) for first-time dependency setup. Then run `bash dashboard/start-dashboard.sh` from the repository root and open **http://127.0.0.1:5184/** in Stretch's browser. The launcher starts the dashboard and the Monitoring API with Navigation initially disconnected. Stop both from the launcher terminal with Ctrl+C.
 
-Use `bash dashboard/start-dashboard.sh --teleop-unit stretch-monitor-teleop.service` after configuring the Monitoring supervisor service below. Both web processes bind to loopback. The launcher's defaults apply with fresh browser settings. If you previously saved a workspace, use **Settings → Robot · Navigation** with **http://127.0.0.1:8080**.
+Both web processes bind to loopback. The launcher's defaults apply with fresh browser settings. If you previously saved a workspace, use **Settings → Robot · Navigation** with **http://127.0.0.1:8080**.
 
 ## Run the local demo
 
@@ -37,40 +37,13 @@ The dashboard UI stays bound to loopback. Its browser calls the configured robot
 
 ### Monitoring supervisor
 
-The existing standalone launchers continue to work with Monitoring in their own modes. To enable the **Teleoperate / Patrol** switch, run `monitoring_robot.py` on Stretch in place of the standalone navigation backend. It uses the existing navigation API, map store, driver Runstop, and Teleoperation WebRTC client. The demo uses the same handoff state machine with a simulated robot. It issues no physical commands.
+On the robot, run `bash dashboard/setup-teleop-service.sh` once, then start with `bash dashboard/start-dashboard.sh`. See the [robot quickstart](ROBOT-QUICKSTART.md) for setup, conflict recovery, and the hardware checklist.
 
-Configure a dedicated systemd user service on Stretch for the upstream Teleoperation launcher. Use the actual checkout path in `WorkingDirectory` and `ExecStart`. The child processes must stay in the unit's control group. Keep this unit under supervisor control, with the body server and ROS middleware running independently. Install the upstream Teleoperation dependencies and trusted HTTPS certificate first.
-
-```ini
-[Unit]
-Description=Stretch Monitoring Teleoperation
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-WorkingDirectory=/path/to/stretch4_web_teleop
-ExecStart=/path/to/stretch4_web_teleop/launch_interface.sh --local
-Environment=PM2_HOME=%h/.pm2-stretch-monitor
-KillMode=control-group
-KillSignal=SIGINT
-Restart=no
-TimeoutStartSec=85
-TimeoutStopSec=45
-```
-
-Save the unit as `~/.config/systemd/user/stretch-monitor-teleop.service` and run `systemctl --user daemon-reload`. Leave it inactive. Stop standalone Navigation, Teleoperation, and test drivers before starting the supervisor. From a ROS 2 Jazzy terminal on Stretch with the navigation app installed, run:
-
-```bash
-python3 monitoring_robot.py --host <robot-lan-ip> --teleop-unit stretch-monitor-teleop.service
-```
-
-When using the HDMI launcher, pass the service name with `--teleop-unit` to start the supervisor on loopback. In **Settings**, use **http://127.0.0.1:8080** for Navigation and the trusted Teleoperation HTTPS origin (typically **https://localhost** on the robot). The supervisor's ROS WebSocket uses port `9091` by default, separate from Teleoperation's local bridge. Open **Control**, which shows Monitoring, and select a saved map before choosing **Patrol**. A handoff latches Runstop, cancels autonomous goals, checks fresh stationary odometry, and shuts down the previous driver before bringing up the other service. For Patrol, use **Navigation setup** to set the robot position if needed. For Teleoperation, connect the operator session. **Enable controls** is an explicit confirmation once the new mode is ready. Checkpoint routes, Talk, Other, and alerts are reserved for future work.
-
-Commission both handoff directions, the Runstop acknowledgment, loss of link, loss of odometry, and the driver's independent command timeout on the actual robot before using the supervisor for motion. The laptop demo and automated checks do not exercise the installed hardware.
+Monitoring uses the existing Navigation API and map store, the body-server Runstop, and Hello Robot's WebRTC stack. It keeps one motion stack active and confirms the driver and odometry before offering movement controls. The dashboard starts a dedicated Teleoperation user service with the official ROS launch, signaling server, and robot-side browser. The operator page is served locally at `https://localhost:8443/operator`. In Patrol, **Start patrol route** cycles through saved locations on the selected map in their saved order. **Stop patrol** latches Runstop and cancels the goal. The demo simulates the handoff and issues no physical commands.
 
 ### Mapping, navigation and head camera
 
-On the Stretch 4 with Ubuntu 24.04, source ROS 2 Jazzy and the Stretch workspace. Install the navigation app using its README, with `stretch_nav2`, `rclpy` and `rosbridge_server` available. If Teleop was running, stop it with `./stop_interface.sh` in its repository. Then run:
+On the Stretch 4 with Ubuntu 24.04, source ROS 2 Jazzy and the Stretch workspace. Install the navigation app using its README, with `stretch_nav2`, `rclpy` and `rosbridge_server` available. If Teleoperation was running, shut down its own ROS launch and web processes first. The installed upstream stop script can stop other Screen and PM2 sessions. Then run:
 
 ```bash
 stretch_nav_webapp --disconnected --host <robot-lan-ip> --port 8080
@@ -86,12 +59,12 @@ With Navigation stopped, use the upstream Teleop installation for ROS 2 Jazzy. O
 
 ```bash
 colcon_cd stretch4_web_teleop
-./launch_interface.sh --local
+./launch_interface.sh
 ```
 
 The launcher starts its ROS stack, local HTTPS signaling and robot-side browser. Use a robot certificate trusted by the laptop for its exact hostname. Choose **Robot · Teleoperation** in Settings, apply the HTTPS origin, open Control and select **Connect operator**. Only one operator may occupy the upstream seat. The dashboard uses Socket.IO over WebSocket and the robot browser's WebRTC navigation-camera track. It uses the original data channel and driver lease for base commands.
 
-Real camera and telemetry can be commissioned before enabling live base commands. **Live base drive is gated until the robot-side velocity timeout is verified.** On release, pointer cancellation, page hide, blur, session loss or component unmount, the UI ends its held command. While a link is usable it also sends zero velocity. A broken radio link cannot carry a final zero command. Verify the installed driver's independent command timeout and stop distance using the team's hardware commissioning procedure. Once verified, restart the dashboard with `VITE_VERIFIED_BASE_TIMEOUT=1 bash dashboard/start-dashboard.sh` (include `--teleop-unit` if using the supervisor). The demo exercises the controls without this setting. Release the operator session and use `./stop_interface.sh` on the robot before returning to Navigation.
+Real camera and telemetry can be commissioned before enabling live base commands. The local managed dashboard reads the three wheel velocity watchdog settings at launch. With all enabled, use **Enable controls**, then hold a direction arrow to drive. On release, pointer cancellation, page hide, blur, session loss or component unmount, the UI ends its held command. While a link is usable it also sends zero velocity. A broken radio link cannot carry a final zero command. Verify the installed driver's independent command timeout and stop distance using the team's hardware commissioning procedure. For a separately configured remote robot, once verified, restart the dashboard with `VITE_VERIFIED_BASE_TIMEOUT=1 bash dashboard/start-dashboard.sh`. The demo exercises the controls without this setting. Release the operator session and stop the Web Teleoperation processes from their owning launcher before returning to Navigation.
 
 ## Implementation and attribution
 

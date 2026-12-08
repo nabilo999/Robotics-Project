@@ -1,11 +1,18 @@
 // Adapted for the Stretch 4 Security Robot dashboard. See licenses/ and README.md.
 import { apiOrigin } from '../../connection';
 export async function api(path, options = {}) {
-  const res = await fetch(apiOrigin() + path, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  });
-  const text = await res.text();
+  const url = apiOrigin() + path;
+  let res, text;
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    });
+    text = await res.text();
+  } catch (error) {
+    if (options.signal?.aborted || !(error instanceof TypeError)) throw error;
+    throw new Error(`Lost the response to ${options.method || 'GET'} ${url}. ${error.message}`, { cause: error });
+  }
   let data = null;
   try {
     data = text ? JSON.parse(text) : null;

@@ -9,7 +9,8 @@ import math
 import time
 
 from wall_logic import front_clearance, sample_is_fresh
-
+from tf2_ros import Buffer, TransformListener, TransformException
+from rclpy.time import Time
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -46,6 +47,8 @@ def main():
 
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     node = Node("stretch_test_kit_wall")
+    tf_buffer = Buffer()
+    tf_listener = TransformListener(tf_buffer, node)
     samples, states = {}, {}
     subscriptions = []
     pub = None
@@ -102,7 +105,41 @@ def main():
                         raise ValueError(f"{name} data is stale or has an invalid timestamp")
                 scan = samples["scan"][0]
                 if scan.header.frame_id != "base_footprint":
-                    raise ValueError("Scan must be in base_footprint; no guessed coordinate transforms")
+                    try:
+                        transform = tf_buffer.lookup_transform(
+                            "base_footprint",
+                            scan.header.frame_id,
+                            Time.from_msg(scan.header.stamp)
+                        )
+                    except TransformException as error:
+                        raise ValueError(f"TF unavailable: {error}")
+
+                    t = transform.transform.translation
+                    q = transform.transform.rotation
+
+                    values = (t.x, t.y, t.z, q.x, q.y, q.z, q.w)
+
+                    if not all(math.isfinite(v) for v in values):
+                        raise ValueError("Invalid TF transformation")
+
+                    # Verify horizontal translation.
+                    if abs(t.x) > 0.0001 or abs(t.y) > 0.0001:
+                        raise ValueError(
+                            "Horizontal translation requires point transformation"
+                        )
+
+                    # Verify identity rotation.
+                    if (
+                        abs(q.x) > 0.0001
+                        or abs(q.y) > 0.0001
+                        or abs(q.z) > 0.0001
+                        or abs(abs(q.w) - 1.0) > 0.0001
+                    ):
+                        raise ValueError(
+                            "Rotated scan requires point transformation"
+                        )
+
+                    # Vertical translation does not affect planar clearance.
                 clearance = front_clearance(
                     scan.ranges, scan.angle_min, scan.angle_increment,
                     scan.range_min, scan.range_max, args.front_extent, args.half_width)

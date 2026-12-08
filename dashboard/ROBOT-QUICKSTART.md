@@ -2,39 +2,72 @@
 
 ## First-time setup
 
-Open a terminal on Stretch and change to the cloned repository root. Use Ubuntu 24.04, ROS 2 Jazzy, the installed Stretch ROS workspace, Node.js 22, npm, curl, and Python 3 with venv support. Check that the body is available with `stretch_body_server --status`. Stop any Test Kit ROS driver, standalone Navigation, or Teleoperation you started before connecting the dashboard.
+Use Ubuntu 24.04, ROS 2 Jazzy, the installed Stretch workspace, and Node.js 22. Web Teleoperation needs the official checkout with its npm and Firefox dependencies, robot `.env`, and certificates. The dashboard uses the checkout at `~/ament_ws/src/stretch4_web_teleop` and ROS setup at `~/ament_ws/install/setup.bash` by default. Set `STRETCH_WEB_TELEOP` and `STRETCH_ROS_SETUP` when running setup if those paths differ. Use the same `STRETCH_ROS_SETUP` when starting the dashboard.
+
+From the updated checkout, run:
 
 ```bash
+cd ~/Robotics-Project
 git submodule update --init -- deprecated/stretch4_nav_webapp
 cd dashboard
 npm ci
 /usr/bin/python3 -m venv --system-site-packages .venv-robot
 .venv-robot/bin/python -m pip install -e ../deprecated/stretch4_nav_webapp
+cd ..
+bash dashboard/setup-teleop-service.sh
 ```
 
-Use the system Python so the environment can import Ubuntu's ROS libraries. If `rosbridge_server` is missing, install `ros-jazzy-rosbridge-server`. The launcher sources `/opt/ros/jazzy/setup.bash` and the standard `~/ament_ws/install/setup.bash`. Set `STRETCH_ROS_SETUP` to the setup script if your Stretch workspace is elsewhere.
+If the dashboard dependencies are already installed, run only the service setup command. Run it from Stretch's desktop account. It installs or updates `stretch-monitor-teleop.service` in the user systemd directory and reloads systemd. Rerun setup after moving the checkout or changing the dependency paths. Check that the body is available with `stretch_body_server --status`. If ROSBridge is missing, install `ros-jazzy-rosbridge-server`.
 
-## Start and map
-
-From the repository root, run:
+## Start and connect
 
 ```bash
+cd ~/Robotics-Project
 bash dashboard/start-dashboard.sh
 ```
 
-1. Open [the dashboard](http://127.0.0.1:5184/) in the browser on Stretch. Open **Home → Connect Robot → Navigation** and use **http://127.0.0.1:8080**. Continue through **Connect** and wait for **Robot connected**. If the browser has a saved workspace, you can also set that address under **Settings → Robot · Navigation**.
-2. For a new room, choose **Create New Map**, name it and complete preflight. Start mapping and check that the live map updates. With the area clear and the physical Runstop accessible, use the gamepad to map the room. Choose **Save map → Stop mapping**.
-3. Use **Load Existing Map** to open the saved room. In **Control → Navigation setup**, choose the filters for your map, start Navigation and set the robot's pose. Confirm the map and LiDAR overlay agree with the room before requesting a goal.
-4. Stop the active mode from the dashboard before shutting it down. Press **Ctrl+C** in the launcher terminal to stop the web processes.
+1. Open [the dashboard](http://127.0.0.1:5184/). Choose **Home → Connect Robot → Navigation** and enter `http://127.0.0.1:8080`. Wait for **Robot connected**. Use **Settings → Robot · Navigation** if the browser has saved another service.
+2. Load a saved map for the room and open **Control**. For a new room, use **Create New Map**, complete preflight, start mapping, then use the gamepad with the area clear and the physical Runstop accessible. Choose **Save map → Stop mapping** before selecting a drive mode.
+3. In **Control**, choose **Teleoperate** or **Patrol**. The dashboard engages Runstop, cancels any active Navigation goal, and checks that the previous motion stack has exited before launching the next one.
 
-## Add Teleoperate / Patrol
+### Teleoperate
 
-Install the upstream Teleoperation dependencies and a certificate trusted by the robot's browser. Follow the [Monitoring supervisor setup](README.md#monitoring-supervisor) to create the Teleoperation user service. Leave the service inactive so the supervisor can start and stop it. Restart from the repository root:
+The dashboard joins the operator session when Web Teleoperation is ready. Its local HTTPS origin is `https://localhost:8443`. The browser must trust the upstream robot CA for this origin. With Teleoperation active, visit `https://localhost:8443/operator` if you need to diagnose TLS, then close the operator tab before reconnecting in the dashboard. Only one operator can hold the session.
+
+Check that live video and the operator connection are present. Choose **Enable controls** to request Runstop release. On this robot the dashboard reads the three wheel velocity watchdog settings at startup. With all three enabled, hold a direction arrow to drive and release it to stop.
+
+### Patrol
+
+Select the actual room map. Open **Navigation setup**, use **Set pose** if needed, and check that the map, LiDAR, and robot pose agree. **Enable patrol** requests Runstop release after driver, odometry, readiness, and localization checks. Save at least two distinct locations using **Navigation setup** and choose **Start patrol route**. The route visits all saved locations in their saved order and repeats. **Stop patrol**, **Emergency Stop**, or switching modes ends the route. A failed goal or lost localization or odometry stops the route and requests Runstop. Single Navigation goals remain available when the route is idle.
+
+## Conflicts and logs
+
+The dashboard owns ROSBridge on port `9091`. The managed Web Teleoperation service uses its upstream TLS ROSBridge on `9090` and serves HTTPS on `8443` so the user service can run without elevated privileges. The service runs the official ROS launch, Node server and robot Firefox process directly. The installed upstream `launch_interface.sh` defaults to local signaling, starts detached Screen and PM2 processes, and exits. Do not run that script alongside the dashboard. Its stop script can affect unrelated Screen sessions and PM2 apps.
+
+If Monitoring reports an external launcher or a port conflict, keep Runstop engaged and stop the named process through its own launcher. For the factory gamepad, stop its autostart service for this session if it is running, then close its own terminal if the process remains:
 
 ```bash
-bash dashboard/start-dashboard.sh --teleop-unit stretch-monitor-teleop.service
+systemctl --user stop app-stretch_gamepad_teleop@autostart.service
+pgrep -af 'stretch_gamepad_teleop|navigation_mppi|stretch_driver|web_interface.launch.py|rosbridge_websocket'
+ss -ltnp '( sport = :5184 or sport = :8080 or sport = :8443 or sport = :9090 or sport = :9091 )'
+journalctl --user -u stretch-monitor-teleop.service -n 80 --no-pager
 ```
 
-In **Settings → Robot · Navigation**, keep the Navigation service at **http://127.0.0.1:8080** and set **Teleoperation HTTPS address** to the trusted origin, usually **https://localhost** on Stretch. In **Control**, choose **Teleoperate → Connect operator** to check video. To check Patrol, load the actual room map, switch to **Patrol** and confirm localization under **Navigation setup**.
+For an earlier standalone Web Teleoperation launch, use `screen -ls` and `pm2 list` to identify its own ROS session and three PM2 apps. Stop only those entries. The Navigation log is `/tmp/stretch4_nav_webapp_mode_navigation.log`. Keep the body server and any existing Zenoh router running.
 
-Keep driving locked until you have commissioned both handoffs, confirmed the physical Runstop, and measured the robot's stop behavior when the link or odometry drops. The dashboard checks state and sends zero on release while connected. Safe stopping after a lost link depends on the installed driver.
+## Hardware validation
+
+Open a separate terminal for diagnostics and match the installed robot's ROS environment:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/ament_ws/install/setup.bash
+export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+```
+
+1. With a clear area and the physical Runstop within reach, run the launcher and confirm `curl -f http://127.0.0.1:8080/api/monitoring` returns a JSON status.
+2. Choose **Teleoperate**. Verify Runstop stays engaged, no Ubuntu terminal opens, and live camera video appears. In a ROS-sourced diagnostic terminal, check `ros2 node list --no-daemon` and `ros2 topic info /wheel_odom -v --no-daemon`. Confirm exactly one `/stretch_driver` and one odometry publisher, owned by that driver.
+3. Use the team's commissioning procedure to verify that a lost command link stops the base within the expected time and distance. Explicitly enable controls and test press/release and Emergency Stop.
+4. Switch to **Patrol**. Confirm the Web Teleoperation unit becomes inactive and port `9090` is released. Verify exactly one driver and odometry publisher. Confirm localization, enable Patrol explicitly, then start a route and watch it complete more than one loop.
+5. While a patrol goal is active, switch back to **Teleoperate**. Confirm Runstop engages and the goal cancels before Navigation exits. Verify the Web Teleoperation camera returns, and manual driving still requires explicit enable.
+6. Stop the active mode with **Emergency Stop**, then press **Ctrl+C** in the launcher. Verify that its Web Teleoperation unit, Navigation driver and dashboard ROSBridge have exited and that the factory body server is still running.

@@ -7,7 +7,7 @@ import {
     setOperatorVoiceSvc,
 } from "shared/operatorVoiceSession";
 import { BaseSignaling, SignalingProps } from "./Signaling";
-import {manualOrigin} from '../../../connection';
+import { localSupervisor, manualOrigin } from '../../../connection';
 import io, { Socket } from "socket.io-client";
 
 const RECLAIM_LIMIT = 5;
@@ -21,7 +21,10 @@ export class LocalSignaling extends BaseSignaling {
 
     constructor(props: SignalingProps) {
         super(props);
-        this.socket = io(manualOrigin(), {transports: ["websocket"], reconnection: false});
+        const origin = localSupervisor && manualOrigin() === "https://localhost:8443"
+            ? window.location.origin
+            : manualOrigin();
+        this.socket = io(origin, {transports: ["websocket"], reconnection: false});
         this.socket.on("connect", () => {
             console.log("Connected to local socket");
             if (this.role === "robot") {
@@ -81,7 +84,8 @@ export class LocalSignaling extends BaseSignaling {
         return new Promise<boolean>((resolve) => {
             this.socket.emit(
                 "join_as_operator",
-                this.sessionId,
+                // The installed Stretch server takes only the acknowledgement.
+                ...(localSupervisor ? [] : [this.sessionId]),
                 (response: {
                     success: boolean;
                     voiceSessionToken?: string;

@@ -2,20 +2,11 @@
 set -eo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
-usage() {
-  echo "Usage: bash start-dashboard.sh [--teleop-unit NAME.service]"
-}
-
-teleop_unit=
-case "${1:-}" in
-  "") ;;
-  -h|--help) usage; exit 0 ;;
-  --teleop-unit)
-    [[ $# == 2 && $2 != -* && $2 == *.service ]] || { usage >&2; exit 2; }
-    teleop_unit=$2
-    ;;
-  *) usage >&2; exit 2 ;;
-esac
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+  echo "Usage: bash dashboard/start-dashboard.sh"
+  exit 0
+fi
+[[ $# == 0 ]] || { echo "Run bash dashboard/start-dashboard.sh (uses the managed Web Teleoperation service)." >&2; exit 2; }
 
 fail() { echo "Dashboard: $*" >&2; exit 1; }
 [[ "$(uname -s)" == Linux ]] || fail "Run this launcher on Stretch's Ubuntu desktop."
@@ -35,11 +26,8 @@ robot_python="${DASHBOARD_ROBOT_PYTHON:-.venv-robot/bin/python}"
 "$robot_python" -c 'import rclpy; import stretch4_nav_webapp.cli' ||
   fail "The dashboard Python must see ROS Jazzy and the pinned Navigation package."
 
-for port in 5184 8080; do
-  if curl --silent --output /dev/null --max-time 2 "http://127.0.0.1:$port/"; then
-    fail "Port $port already has a web service. Stop the previous dashboard or Navigation launcher first."
-  fi
-done
+"$robot_python" -c 'from robot_lifecycle import listening; raise SystemExit(listening(5184))' ||
+  fail "Port 5184 is occupied. Use ss -ltnp to identify and stop the previous frontend."
 
 backend_pid=
 ui_pid=
@@ -55,20 +43,16 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 export VITE_LOCAL_STRETCH=1
-if [[ -n "$teleop_unit" ]]; then
-  "$robot_python" monitoring_robot.py --host 127.0.0.1 --port 8080 --teleop-unit "$teleop_unit" &
-else
-  "$robot_python" -m stretch4_nav_webapp.cli --disconnected --host 127.0.0.1 --port 8080 &
-fi
+"$robot_python" monitoring_robot.py --host 127.0.0.1 --port 8080 &
 backend_pid=$!
 for ((attempt = 0; attempt < 30; attempt++)); do
   kill -0 "$backend_pid" 2>/dev/null || fail "The robot API exited. Check its terminal output above."
-  if curl --silent --fail --max-time 1 http://127.0.0.1:8080/api/health >/dev/null; then
+  if curl --silent --fail --max-time 1 http://127.0.0.1:8080/api/monitoring >/dev/null; then
     break
   fi
   sleep 1
 done
-(( attempt < 30 )) || fail "The robot API did not become ready on port 8080."
+(( attempt < 30 )) || fail "The robot API did not expose Monitoring on port 8080."
 
 node node_modules/vite/bin/vite.js &
 ui_pid=$!
