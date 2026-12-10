@@ -1,0 +1,62 @@
+diff --git a/stretch_core/stretch_core/stretch_driver.py b/stretch_core/stretch_core/stretch_driver.py
+index 60cbae8..db12c48 100644
+--- a/stretch_core/stretch_core/stretch_driver.py
++++ b/stretch_core/stretch_core/stretch_driver.py
+@@ -362,6 +362,14 @@ class StretchDriver(Node):
+         pub.publish(msg)
+         self.last_published_value[key] = value
+
++    @staticmethod
++    def append_gripper_finger_states(joint_state, position, velocity, effort):
++        for name in ("gripper_finger_left_joint", "gripper_finger_right_joint"):
++            joint_state.name.append(name)
++            joint_state.position.append(position)
++            joint_state.velocity.append(velocity)
++            joint_state.effort.append(effort)
++
+     def control_loop(self):
+         # Capture driver mode
+         current_mode = None
+@@ -473,11 +481,7 @@ class StretchDriver(Node):
+                     joint_state.velocity.append(vel/4.0)
+                     joint_state.effort.append(eff)
+             elif cg.name == "gripper_joint":
+-                for link in ['gripper_finger_left_joint', 'gripper_finger_right_joint']:
+-                    joint_state.name.append(link)
+-                    joint_state.position.append(pos)
+-                    joint_state.velocity.append(vel)
+-                    joint_state.effort.append(eff)
++                self.append_gripper_finger_states(joint_state, pos, vel, eff)
+             elif cg.name == "parallel_gripper_joint":
+                 finger_pos = -pos / 2.0
+                 for link in ['finger_left_joint', 'finger_right_joint']:
+@@ -522,6 +526,15 @@ class StretchDriver(Node):
+             is_runstopped_msg.values.append(KeyValue(key=cg.name, value=f"{is_runstopped}"))
+             in_collision_msg.values.append(KeyValue(key=cg.name, value=f"{status_dict['in_collision_stop']}"))
+
++        # The SG4 can report measured finger motion even when the robot's ROS
++        # parameters do not expose a gripper trajectory command group.
++        gripper_status = robot_status["end_of_arm"].get("stretch_gripper", {})
++        conversion = gripper_status.get("gripper_conversion")
++        if conversion and "gripper_finger_left_joint" not in joint_state.name:
++            self.append_gripper_finger_states(
++                joint_state, conversion["finger_rad"], conversion["finger_vel"],
++                gripper_status["effort"])
++
+         joint_state_diagnostics.status.append(is_runstopped_msg)
+         joint_state_diagnostics.status.append(is_homed_msg)
+         joint_state_diagnostics.status.append(is_homing_msg)
+diff --git a/stretch_nav2/config/nav2_params_core.yaml b/stretch_nav2/config/nav2_params_core.yaml
+index 558b529..8b48b4d 100644
+--- a/stretch_nav2/config/nav2_params_core.yaml
++++ b/stretch_nav2/config/nav2_params_core.yaml
+@@ -9,7 +9,8 @@ amcl:
+     update_min_a: 0.15 #0.2
+     update_min_d: 0.15 #0.25
+     scan_topic: scan_filtered ## changed
+-    transform_tolerance: 0.5
++    # Keep the map transform valid through the filtered dual-LiDAR scan latency.
++    transform_tolerance: 1.0
+     # z_hit: 0.95                      # Trust the sensor more
+     # z_rand: 0.05                     # Less random noise expected
+     # laser_max_range: 30.0
