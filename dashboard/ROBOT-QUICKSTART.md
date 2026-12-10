@@ -71,3 +71,11 @@ export RMW_IMPLEMENTATION=rmw_zenoh_cpp
 4. Switch to **Patrol**. Confirm the Web Teleoperation unit becomes inactive and port `9090` is released. Verify exactly one driver and odometry publisher. Confirm localization, enable Patrol explicitly, then start a route and watch it complete more than one loop.
 5. While a patrol goal is active, switch back to **Teleoperate**. Confirm Runstop engages and the goal cancels before Navigation exits. Verify the Web Teleoperation camera returns, and manual driving still requires explicit enable.
 6. Stop the active mode with **Emergency Stop**, then press **Ctrl+C** in the launcher. Verify that its Web Teleoperation unit, Navigation driver and dashboard ROSBridge have exited and that the factory body server is still running.
+
+## Stanley's Quip Mode
+
+On Stretch, install the robot audio player with `sudo apt install ffmpeg` if `ffplay` is missing. Open **Monitoring → Other → Soundboard → Presentation → Full presentation introduction** to check the speaker before the demonstration. The introduction and incident announcements are manual.
+
+Open **Quip Mode** beside Patrol Status, enable it, adjust the interval and distance, and save. The interval is the approximate time between attempts. Distance uses wheel odometry along the path. The scheduler runs on Stretch while the dashboard server is running, including when you close the browser. Restarting the server restores the defaults and turns automatic speech off. Manual soundboard playback takes priority.
+
+Edit `quip-policy.js` for timing, selection probabilities, category weights and recent-clip history. Add recordings to `Stanley_quips/` and register them in `stanley-clips.json`. Categories outside the weighted pool need a matching event to play automatically.

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import QuipMode from "./QuipMode";
 import Soundboard from "./Soundboard";
 import { Mic, OctagonAlert } from "lucide-react";
 import Manual from "./Manual";
@@ -196,6 +197,7 @@ export default function Monitoring({
                 onClick={() => requestMode(value)}>{label}</button>
             ))}
           </div>
+          <QuipMode />
           <h2>Patrol Status</h2>
           <dl className="monitor-rows">
             <div><dt>Battery</dt><dd>{battery == null ? "—" : `${Math.round(battery)}%`}</dd></div>

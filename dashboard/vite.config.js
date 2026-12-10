@@ -25,7 +25,7 @@ const wheelWatchdogsEnabled = process.env.VITE_LOCAL_STRETCH === "1" &&
 
 export default defineConfig({
   define: { "import.meta.env.LOCAL_WHEEL_WATCHDOGS": JSON.stringify(wheelWatchdogsEnabled) },
-  plugins: [react(), ...(process.env.VITE_LOCAL_STRETCH === "1" ? [soundboardPlugin()] : [])],
+  plugins: [react(), ...(process.env.VITE_LOCAL_STRETCH === "1" ? [soundboardPlugin(8080)] : [])],
   resolve: {
     alias: {
       shared: fileURLToPath(new URL("./src/vendor/shared", import.meta.url)),

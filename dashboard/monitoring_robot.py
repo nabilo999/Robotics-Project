@@ -34,6 +34,7 @@ class Robot:
         from rclpy.context import Context
         from rclpy.executors import SingleThreadedExecutor
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+        from std_msgs.msg import Bool
         from tf2_msgs.msg import TFMessage
 
         self.app = app
@@ -42,6 +43,8 @@ class Robot:
         self.teleop = teleop
         self.data_lock = Lock()
         self.odom_at = self.still_from = self.localization_at = self.goal_status_at = 0
+        self.quip_position = None
+        self.quip_runstop = None
         self.active_goal = False
         self.lease_at = 0
         self.lease_holder = None
@@ -54,6 +57,8 @@ class Robot:
         self.node.create_subscription(DiagnosticStatus, "/server_lease_holder", self._lease,
                                       qos_profile_sensor_data)
         self.node.create_subscription(GoalStatusArray, "/navigate_to_pose/_action/status", self._goals,
+                                      QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.node.create_subscription(Bool, "/is_runstopped", lambda msg: setattr(self, "quip_runstop", msg.data),
                                       QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.cancel = self.node.create_client(CancelGoal, "/navigate_to_pose/_action/cancel_goal")
         self.cancel_request = CancelGoal.Request
@@ -85,6 +90,8 @@ class Robot:
             elif not self.still_from or now - self.odom_at > 0.5:
                 self.still_from = now
             self.odom_at = now
+            p = msg.pose.pose.position
+            self.quip_position = (p.x, p.y)
 
     def _localization(self, message):
         if any(t.header.frame_id.lstrip("/") == "map" and
@@ -480,6 +487,19 @@ def main():
         raise
     monitor = Monitoring(robot)
     register_monitoring(app, monitor)
+
+    @app.get("/api/quip-context")
+    def quip_context():
+        with monitor.lock:
+            if (monitor.mode != "patrol" or monitor.phase != "ready" or monitor.stopped
+                    or monitor.patrol_stop.is_set() or not monitor.destination):
+                return {"active": False}
+        with robot.data_lock:
+            if (robot.quip_runstop is not False
+                    or monotonic() - robot.odom_at >= 0.5 or robot.quip_position is None):
+                return {"active": False}
+            x, y = robot.quip_position
+        return {"active": True, "x": x, "y": y}
 
     legacy_lock = AsyncLock()
 
