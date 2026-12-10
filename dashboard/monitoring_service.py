@@ -8,6 +8,9 @@ from pydantic import BaseModel
 from typing import Literal
 
 
+from patrol2 import Observation, Patrol2
+
+
 class ModeRequest(BaseModel):
     mode: Literal["teleoperate", "patrol"]
     map_name: str | None = None
@@ -30,6 +33,7 @@ class Monitoring:
         self.patrol_stop = Event()
         self.patrol_thread = None
         self.destination = None
+        self.patrol2 = None
 
     def snapshot(self):
         with self.lock:
@@ -37,6 +41,7 @@ class Monitoring:
                         phase=self.phase, detail=self.detail, stopped=self.stopped,
                         lease=self.robot.driver_lease() if self.mode == "teleoperate" else None,
                         destination=self.destination,
+                        patrol2=self.patrol2.snapshot() if self.patrol2 else None,
                         route_active=bool(self.patrol_thread and self.patrol_thread.is_alive()))
 
     def _latched(self):
@@ -212,6 +217,22 @@ class Monitoring:
 
 
     def start_patrol(self):
+        return self._start_route(None)
+
+    def start_patrol2(self):
+        return self._start_route(Patrol2())
+
+    def observation(self, event: Observation):
+        with self.lock:
+            mission = self.patrol2
+            if (not mission or event.run_id != mission.id or self.patrol_stop.is_set()
+                    or not self.patrol_thread or not self.patrol_thread.is_alive()):
+                raise HTTPException(409, "No matching active Patrol 2.0 run.")
+            if mission.zones is None:
+                raise HTTPException(409, "Patrol zones are still loading. Retry the observation.")
+            return {"alert": mission.observe(event)}
+
+    def _start_route(self, mission):
         with self.lock:
             if self.closing or self.mode != "patrol" or self.phase != "ready" or self.stopped:
                 raise HTTPException(409, "Enable controls in Patrol before starting the route.")
@@ -221,15 +242,23 @@ class Monitoring:
                 route = self.robot.patrol_route(self.map_name)
             except (ValueError, OSError) as error:
                 raise HTTPException(400, str(error)) from error
+            self.patrol2 = mission
             self.patrol_stop.clear()
             self.patrol_thread = Thread(target=self._patrol, args=(route,), daemon=True)
             self.patrol_thread.start()
         return self.snapshot()
 
+    def _destination(self, name):
+        with self.lock:
+            self.destination = name
+
     def _patrol(self, route):
         from itertools import cycle
 
         try:
+            if self.patrol2:
+                self.patrol2.run(self.robot, self.map_name, route, self.patrol_stop, self._destination)
+                return
             self.robot.check_patrol_entry()
             for location in cycle(route):
                 with self.lock:
@@ -260,6 +289,8 @@ def register_monitoring(app, controller):
     router.post("/stop")(controller.stop)
     router.post("/enable")(controller.enable)
     router.post("/patrol", status_code=202)(controller.start_patrol)
+    router.post("/patrol2", status_code=202)(controller.start_patrol2)
+    router.post("/patrol2/observations")(controller.observation)
     # Precede the upstream navigation app's catch-all UI route.
     app.router.routes[:0] = router.routes
 

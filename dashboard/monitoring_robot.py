@@ -44,7 +44,7 @@ class Robot:
         self.data_lock = Lock()
         self.odom_at = self.still_from = self.localization_at = self.goal_status_at = 0
         self.quip_position = None
-        self.quip_runstop = None
+        self.physical_runstop = None
         self.active_goal = False
         self.lease_at = 0
         self.lease_holder = None
@@ -58,7 +58,7 @@ class Robot:
                                       qos_profile_sensor_data)
         self.node.create_subscription(GoalStatusArray, "/navigate_to_pose/_action/status", self._goals,
                                       QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-        self.node.create_subscription(Bool, "/is_runstopped", lambda msg: setattr(self, "quip_runstop", msg.data),
+        self.node.create_subscription(Bool, "/is_runstopped", lambda msg: setattr(self, "physical_runstop", msg.data),
                                       QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.cancel = self.node.create_client(CancelGoal, "/navigate_to_pose/_action/cancel_goal")
         self.cancel_request = CancelGoal.Request
@@ -350,6 +350,14 @@ class Robot:
             raise ValueError("Save at least two distinct locations in Navigation setup before starting patrol.")
         return route
 
+    def patrol_zones(self, map_name):
+        from stretch4_nav_webapp.maps_api import load_layer, load_semantic_regions
+
+        root = self.app.state.maps_dir
+        layer = load_layer(root, map_name, "semantic")
+        names = {r["id"]: r["name"].strip().lower() for r in load_semantic_regions(root, map_name)}
+        return layer, names
+
     def check_patrol_entry(self):
         from stretch4_nav_webapp.nav_actions import dock_status
 
@@ -374,16 +382,26 @@ class Robot:
                 or status.get("runstop_engaged") is not False):
             raise RuntimeError("Stretch is no longer ready for autonomous motion.")
 
-    def patrol_leg(self, location, stopped):
+    def check_patrol2_motion(self):
+        # Nav2 owns planning, collision avoidance and recovery during a leg.
+        now = monotonic()
+        with self.data_lock:
+            if (self.physical_runstop is not False or now - self.odom_at >= 0.5
+                    or now - self.localization_at >= 3 or not self.lease_available
+                    or now - self.lease_at >= 0.75):
+                raise RuntimeError("Patrol 2.0 lost motion readiness, position, or driver ownership.")
+
+    def patrol_leg(self, location, stopped, pause=None):
         from action_msgs.msg import GoalStatus
         from stretch4_nav_webapp.nav_actions import yaw_to_quaternion
 
-        self.check_patrol_progress()
-        if stopped.is_set():
+        check_motion = self.check_patrol2_motion if pause is not None else self.check_patrol_progress
+        check_motion()
+        if stopped.is_set() or (pause and pause.is_set()):
             return
         if not self.navigate.wait_for_server(timeout_sec=2):
             raise RuntimeError("NavigateToPose is unavailable.")
-        if stopped.is_set():
+        if stopped.is_set() or (pause and pause.is_set()):
             return
         goal = self.navigate_goal()
         goal.pose.header.frame_id = "map"
@@ -409,13 +427,26 @@ class Robot:
             raise RuntimeError(f"Navigation rejected {location['name']}.")
         try:
             result = handle.get_result_async()
-            while not stopped.is_set() and not result.done():
-                self.check_patrol_progress()
+            while not stopped.is_set() and not result.done() and not (pause and pause.is_set()):
+                check_motion()
                 stopped.wait(0.25)
             if stopped.is_set():
                 handle.cancel_goal_async()
+                return False
+            elif pause and pause.is_set():
+                handle.cancel_goal_async()
+                deadline = monotonic() + 5
+                while not result.done():
+                    if stopped.wait(0.1):
+                        return False
+                    if monotonic() >= deadline:
+                        raise RuntimeError("Navigation did not confirm goal cancellation.")
+                if result.result().status not in (GoalStatus.STATUS_CANCELED, GoalStatus.STATUS_SUCCEEDED):
+                    raise RuntimeError("Navigation failed during the alert pause.")
+                return result.result().status == GoalStatus.STATUS_SUCCEEDED
             elif result.result().status != GoalStatus.STATUS_SUCCEEDED:
                 raise RuntimeError(f"Navigation could not reach {location['name']}.")
+            return True
         except Exception:
             handle.cancel_goal_async()
             raise
@@ -488,19 +519,24 @@ def main():
     monitor = Monitoring(robot)
     register_monitoring(app, monitor)
 
-    @app.get("/api/quip-context")
+    from fastapi import APIRouter
+    quips = APIRouter()
+
+    @quips.get("/api/quip-context")
     def quip_context():
         with monitor.lock:
             if (monitor.mode != "patrol" or monitor.phase != "ready" or monitor.stopped
+                    or (monitor.patrol2 and monitor.patrol2.pause.is_set())
                     or monitor.patrol_stop.is_set() or not monitor.destination):
                 return {"active": False}
         with robot.data_lock:
-            if (robot.quip_runstop is not False
+            if (robot.physical_runstop is not False
                     or monotonic() - robot.odom_at >= 0.5 or robot.quip_position is None):
                 return {"active": False}
             x, y = robot.quip_position
         return {"active": True, "x": x, "y": y}
 
+    app.router.routes[:0] = quips.routes
     legacy_lock = AsyncLock()
 
     @app.middleware("http")

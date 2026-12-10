@@ -79,3 +79,21 @@ On Stretch, install the robot audio player with `sudo apt install ffmpeg` if `ff
 Open **Quip Mode** beside Patrol Status, enable it, adjust the interval and distance, and save. The interval is the approximate time between attempts. Distance uses wheel odometry along the path. The scheduler runs on Stretch while the dashboard server is running, including when you close the browser. Restarting the server restores the defaults and turns automatic speech off. Manual soundboard playback takes priority.
 
 Edit `quip-policy.js` for timing, selection probabilities, category weights and recent-clip history. Add recordings to `Stanley_quips/` and register them in `stanley-clips.json`. Categories outside the weighted pool need a matching event to play automatically.
+
+## Compare Original patrol and Patrol 2.0
+
+Save a manual map and at least two named locations in visit order. In Edit Map, open the semantic layer, add Restricted and Unrestricted, paint each area, and save the layer. These labels classify observations. Use the separate keepout layer for places the robot must avoid.
+
+Load that map in Monitoring, select Patrol, set the robot pose and confirm the map and LiDAR align. Pick the patrol version next to Patrol Status. Original patrol uses the existing enable and start buttons. For Patrol 2.0, choose **Enable and start Patrol 2.0**. Both use the same checkpoint list. Stop the current run before changing versions.
+
+Patrol 2.0 asks Nav2 to reach each checkpoint in order and loops to the first. Nav2 handles local obstacles and replanning. A terminal navigation failure ends the run and shows the reason. Physical Runstop and stop/mode handoff still apply.
+
+For a supervised alert test without cameras, get the active run ID from `GET /api/monitoring` (field `patrol2.run_id`). From Stretch, submit a test observation to the local robot API, replacing the ID and coordinates with the observed object's position in the loaded map frame, in meters.
+
+```bash
+curl -X POST http://127.0.0.1:8080/api/monitoring/patrol2/observations \
+  -H 'Content-Type: application/json' \
+  -d '{"run_id":"REPLACE_WITH_ACTIVE_RUN_ID","event_id":"demo-1","kind":"person","x":1.2,"y":0.8}'
+```
+
+A person in an unrestricted zone or a weapon observation in any zone produces a Monitoring alert. Use a distinct event ID per incident so repeated camera frames can be deduplicated. The patrol cancels its active goal, confirms the base has stopped, and resumes the interrupted checkpoint after the three-second alert window. Emergency Stop ends the run. Live vision integration is pending.

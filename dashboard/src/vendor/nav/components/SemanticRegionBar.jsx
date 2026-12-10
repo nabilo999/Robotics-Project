@@ -36,8 +36,7 @@ export default function SemanticRegionBar({
     return 0;
   };
 
-  const commitAdd = () => {
-    const name = draft.trim();
+  const addRegion = (name) => {
     setAdding(false);
     setDraft('');
     if (!name) return;
@@ -47,6 +46,8 @@ export default function SemanticRegionBar({
     onChange([...regions, region]);
     onSelect(id);
   };
+
+  const commitAdd = () => addRegion(draft.trim());
 
   const commitRename = (id) => {
     const name = renameText.trim();
@@ -119,6 +120,9 @@ export default function SemanticRegionBar({
         )
       )}
 
+      {["Restricted", "Unrestricted"].filter(name =>
+        !regions.some(region => region.name.trim().toLowerCase() === name.toLowerCase())).map(name =>
+        <button type="button" key={name} className="btn sm" onClick={() => addRegion(name)}>+ {name}</button>)}
       {adding ? (
         <input
           className="rooms__input"

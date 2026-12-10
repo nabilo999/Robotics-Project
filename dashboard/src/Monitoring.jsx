@@ -37,6 +37,7 @@ export default function Monitoring({
   const [supervisor, setSupervisor] = useState(null);
   const supervisorSeen = useRef(false);
   const supervisorEpoch = useRef(0);
+  const [patrolVersion, setPatrolVersion] = useState("original");
   const [pending, setPending] = useState("");
   const [stopRequested, setStopRequested] = useState(false);
   const [stopError, setStopError] = useState("");
@@ -91,6 +92,7 @@ export default function Monitoring({
   else if (stopError || phase === "fault" || goal === 6) state = "Stalled";
   else if (switching || goal === 3 || (stopRequested && !stopped)) state = "Pausing";
   else if (stopped || phase === "waiting" || stopRequested) state = "Paused";
+  else if (routeActive && supervisor?.patrol2?.paused) state = "Paused for alert";
   else if (patrolling) state = "Patrolling";
   else if (mode === "teleoperate" && link) state = "Teleoperating";
   else if (mode === "patrol" && active === "navigation") state = "Patrol ready";
@@ -170,7 +172,11 @@ export default function Monitoring({
     setPending("patrol");
     supervisorEpoch.current++;
     try {
-      const response = await api("/api/monitoring/patrol", {
+      if (patrolVersion === "v2" && phase === "waiting") {
+        await api("/api/monitoring/enable", {method: "POST", body: "{}", signal: AbortSignal.timeout(35000)});
+        setStopRequested(false);
+      }
+      const response = await api(patrolVersion === "v2" ? "/api/monitoring/patrol2" : "/api/monitoring/patrol", {
         method: "POST", body: "{}", signal: AbortSignal.timeout(5000),
       });
       supervisorEpoch.current++;
@@ -209,11 +215,23 @@ export default function Monitoring({
             <p className="monitor-detail" role="status">{supervisor?.detail || "Waiting for the robot to stop…"}</p>
           )}
           {!supervisor && !demo && <p className="monitor-detail">Mode switching requires the robot supervisor.</p>}
-          {!demo && mode === "patrol" && phase === "ready" && (
+          {!demo && mode === "patrol" && <label>Patrol version
+            <select value={routeActive ? (supervisor?.patrol2 ? "v2" : "original") : patrolVersion}
+              disabled={routeActive || !!pending || switching} onChange={e => setPatrolVersion(e.target.value)}>
+              <option value="original">Original patrol</option>
+              <option value="v2">Patrol 2.0</option>
+            </select>
+          </label>}
+          {!!supervisor?.patrol2?.alerts.length && <div aria-live="polite">
+            <strong>Patrol 2.0 alerts</strong>
+            <ul>{supervisor.patrol2.alerts.map(alert =>
+              <li key={alert.id}>{alert.kind === "person" ? "Person" : "Possible weapon"} · {alert.zone}</li>)}</ul>
+          </div>}
+          {!demo && mode === "patrol" && (phase === "ready" || (phase === "waiting" && patrolVersion === "v2")) && (
             <button type="button" className="secondary"
-              disabled={!!pending || stopRequested || stopped || (!routeActive && [1, 2, 3].includes(goal))}
+              disabled={!!pending || (phase !== "waiting" && (stopRequested || stopped)) || (!routeActive && [1, 2, 3].includes(goal))}
               onClick={routeActive ? emergencyStop : startPatrol}>
-              {routeActive ? "Stop patrol" : "Start patrol route"}
+              {routeActive ? "Stop patrol" : phase === "waiting" ? "Enable and start Patrol 2.0" : "Start patrol route"}
             </button>
           )}
         </section>
