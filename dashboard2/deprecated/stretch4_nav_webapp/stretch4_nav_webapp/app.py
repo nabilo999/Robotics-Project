@@ -413,6 +413,21 @@ def create_app(
     faces = FaceRegistry(maps_root / ".dashboard-private" / "faces.json")
     perception = Perception(maps_root, _perception_context, faces)
 
+    @app.get("/api/quip-context")
+    def quip_context():
+        with automation.lock:
+            odometry = robot.quip_odometry
+            if (not link.connected or pm.active_mode != "navigation" or pm.stopping_mode
+                    or automation.job["kind"] != "route" or automation.job["state"] != "driving"
+                    or automation.goal is None or robot.runstop is not False or robot.runstop_latched
+                    or robot.driver_mode != "navigation" or odometry is None
+                    or time.monotonic() - odometry[0] >= 0.5):
+                return {"active": False}
+            _, x, y = odometry
+        labels = {item.get("label") for item in perception.status(private=False)["observations"]}
+        events = [event for label, event in (("person", "human"), ("chair", "chair")) if label in labels]
+        return {"active": True, "x": x, "y": y, "events": events}
+
     def shutdown_automation():
         robot.disarm()
         perception.stop()

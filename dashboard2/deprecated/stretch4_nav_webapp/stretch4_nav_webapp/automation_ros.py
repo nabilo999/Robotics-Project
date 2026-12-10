@@ -99,6 +99,7 @@ class RosAutomation:
         self.keepouts = []
         self.lease = 0
         self.odom = (0, math.inf, math.inf)
+        self.quip_odometry = None
         self.scan = 0
         self.latest_scan = None
         self.map = (0, None)
@@ -350,7 +351,12 @@ class RosAutomation:
     def _odom(self, msg):
         if self._valid_stamp(msg.header, 0.5):
             v = msg.twist.twist
-            self.odom = time.monotonic(), math.hypot(v.linear.x, v.linear.y), v.angular.z
+            received = time.monotonic()
+            self.odom = received, math.hypot(v.linear.x, v.linear.y), v.angular.z
+            p = msg.pose.pose.position
+            self.quip_odometry = (received, p.x, p.y) if math.isfinite(p.x) and math.isfinite(p.y) else None
+        else:
+            self.quip_odometry = None
 
     def _runstop(self, msg):
         self.runstop = msg.data

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { OctagonAlert } from "lucide-react";
 import Soundboard from "./Soundboard";
+import QuipMode from "./QuipMode";
 import LocalAssistant from "./LocalAssistant";
 import OperatorConsole from "./OperatorConsole";
 import Manual from "./Manual";
@@ -237,6 +238,7 @@ export default function Monitoring({
             ))}
           </div>
           <h2>Patrol Status</h2>
+          <QuipMode />
           <dl className="monitor-rows">
             <div><dt>Battery</dt><dd>{battery == null ? "—" : `${Math.round(battery)}%`}</dd></div>
             <div><dt>State</dt><dd>{state}</dd></div>

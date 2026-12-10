@@ -11,7 +11,7 @@ const localTeleop = process.env.VITE_LOCAL_STRETCH === "1" ? {
     agent: new Agent({ ca: readFileSync("/etc/ssl/certs/ca-certificates.crt") }) },
 } : {};
 export default defineConfig({
-  plugins: [react(), soundboardPlugin(), localAssistantPlugin()],
+  plugins: [react(), soundboardPlugin(8081), localAssistantPlugin()],
   resolve: {
     alias: {
       shared: fileURLToPath(new URL("./src/vendor/shared", import.meta.url)),

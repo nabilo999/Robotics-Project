@@ -325,6 +325,8 @@ If the installed tree uses different plugin names, obtain them from the costmap 
 
 ## Add Teleoperate / Patrol
 
+Dashboard 2 automatically uses the installed `stretch-monitor-teleop.service`. The managed service from `main` opens the operator connection at `https://localhost:8443` when you select **Teleoperate**. Use **Enable controls** after the live camera connects and the area is clear.
+
 The optional Teleoperate / Patrol switch also needs the [upstream Teleoperation dependencies and HTTPS setup](deprecated/stretch4_web_teleop/README.md#setup--installation). Make sure the robot browser trusts the Teleoperation certificate. Then run the following from the Dashboard 2 folder to create the supervisor's local systemd unit.
 
 ```bash
@@ -365,7 +367,7 @@ Open **Control → Teleoperation → Control mode**. Basic arrows use forward/re
 
 The managed Web Teleoperation service from `main` uses the trusted `https://localhost:8443` endpoint. If the standalone or supervisor-managed service uses port 443, use `https://localhost` instead. The driver timeout must be commissioned before enabling live dashboard motion. Clear the work area before testing arm or wrist travel.
 
-Use **Other → Soundboard** for the clips from `main`. For speaker announcements, run the installer with `--audio` and open **Local assistant and announcements**. Typing and playing an announcement works independently of the language model. To add local chat, install and start Ollama on Stretch, pull a local model, and restart the dashboard with its name.
+Use **Other → Soundboard** for manual clips. For speaker announcements, run the installer with `--audio` and open **Local assistant and announcements**. Typing and playing an announcement works independently of the language model. To add local chat, install and start Ollama on Stretch, pull a local model, and restart the dashboard with its name.
 
 ```bash
 bash setup-robot.sh --audio
@@ -374,6 +376,14 @@ STRETCH_CHAT_MODEL=qwen2.5:1.5b bash dashboard/start-dashboard.sh
 ```
 
 Use the usual `--teleop-unit` argument if running the motion supervisor. Ask questions by typing in the panel. You can copy the reply into the announcement field and edit it before playing it on Stretch. Camera alerts, motion, and announcements are independent. [Ollama Linux installation](https://ollama.com/download/linux) · [Qwen 2.5 1.5B model](https://ollama.com/library/qwen2.5:1.5b)
+
+### Stanley Quips
+
+Open **Control → Other → Soundboard → Presentation** to play Stanley’s introduction or browse the other clip categories. Install the audio tools with `bash setup-robot.sh --audio` if `ffplay` is missing. Presentation and incident clips play manually.
+
+Open **Quip Mode** next to **Patrol Status** to set the approximate interval between attempts and minimum distance from wheel odometry. Auto quips run on Stretch during Dashboard 2’s drawn patrols and saved-location routes, including when the browser is closed. They pause when a route ends or Runstop engages. Manual soundboard clips take priority. Restarting the dashboard restores the defaults and turns automatic speech off.
+
+Add recordings to `dashboard/Stanley_quips/` and register them in `dashboard/stanley-clips.json`. `dashboard/quip-policy.js` controls timing, selection weights, event categories, and repeat avoidance.
 
 ### Command console
 
