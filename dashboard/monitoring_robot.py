@@ -298,6 +298,10 @@ class Robot:
             sleep(0.25)
         raise RuntimeError(detail)
 
+    def patrol_localized(self):
+        with self.data_lock:
+            return bool(self.localization_at and monotonic() - self.localization_at < 3)
+
     def check_ready(self, mode, map_name):
         from stretch4_nav_webapp.robot_status import get_readiness
         from stretch4_nav_webapp.nav_actions import dock_status
@@ -307,8 +311,12 @@ class Robot:
         if not self.stationary():
             raise RuntimeError("Wait for a stationary base with fresh odometry.")
         ready = get_readiness()
-        if ready.get("server_ok") is not True or ready.get("homed") is not True or ready.get("busy"):
-            raise RuntimeError("Wait for Stretch to report ready.")
+        if ready.get("server_ok") is not True:
+            raise RuntimeError(ready.get("error") or "No current status from the Stretch body server.")
+        if ready.get("homed") is not True:
+            raise RuntimeError("Stretch has not confirmed homing.")
+        if ready.get("busy"):
+            raise RuntimeError(f"Wait for the current robot action: {ready['busy']}.")
         if not self.driver_lease()["available"]:
             raise RuntimeError("Wait for the driver lease. Close competing operator or gamepad sessions.")
         if mode == "patrol":
@@ -320,12 +328,16 @@ class Robot:
                 sleep(0.05)
             if not future.done() or future.result().current_state.label != "active":
                 raise RuntimeError("Wait for the Navigation service to become active.")
+            loaded = self.app.state.ctx.extras.get("nav_map_name")
+            if loaded != map_name:
+                raise RuntimeError(f"Navigation loaded {loaded!r}, but patrol selected {map_name!r}.")
+            if not self.patrol_localized():
+                raise RuntimeError("No current map transform from localization. Use Set pose at Stretch's actual position and heading.")
             with self.data_lock:
-                localized = bool(self.localization_at and monotonic() - self.localization_at < 3)
-                active_goal = self.active_goal
-            if (self.app.state.ctx.extras.get("nav_map_name") != map_name or not localized or active_goal or
-                    dock_status()["state"] in ("active", "cancelling")):
-                raise RuntimeError("Confirm localization on the selected map and clear any active goal.")
+                if self.active_goal:
+                    raise RuntimeError("A navigation goal is still active. Cancel it before enabling patrol.")
+            if dock_status()["state"] in ("active", "cancelling"):
+                raise RuntimeError("A docking action is still active. Wait for docking to finish or cancel it.")
         self.check_driver()
         if not self.stationary():
             raise RuntimeError("Stretch no longer reports a stationary base.")
@@ -445,7 +457,9 @@ class Robot:
                     raise RuntimeError("Navigation failed during the alert pause.")
                 return result.result().status == GoalStatus.STATUS_SUCCEEDED
             elif result.result().status != GoalStatus.STATUS_SUCCEEDED:
-                raise RuntimeError(f"Navigation could not reach {location['name']}.")
+                outcome = result.result()
+                reason = getattr(outcome.result, "error_msg", "") or f"Nav2 action status {outcome.status}"
+                raise RuntimeError(f"Navigation could not reach {location['name']}: {reason}")
             return True
         except Exception:
             handle.cancel_goal_async()

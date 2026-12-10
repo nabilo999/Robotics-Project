@@ -497,12 +497,13 @@ function App() {
               onConnectionError={setManualError}
               onError={fail}
               onChooseMap={!running && !manual ? () => setup("Saved Maps") : undefined}
-              navigation={navEnabled && active !== "mapping" ? (
+              navigation={navEnabled && active !== "mapping" ? (patrolLocalized) => (
                 <div className="upstream working">
                   <NavigationPage
                     key={saved}
                     {...options}
                     initialMapName={saved}
+                    patrolLocalized={patrolLocalized}
                     navActive={active === "navigation"}
                     onMapChange={remember}
                     dockAvailable={dockAvailable}

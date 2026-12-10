@@ -90,6 +90,7 @@ export default function NavigationPage({
   rosbridgeUrl,
   initialMapName = '', onMapChange, dockAvailable=false,
   navActive = false,
+  patrolLocalized,
   robot,
   onStatusRefresh,
   onError,
@@ -355,7 +356,7 @@ export default function NavigationPage({
   };
   const driverHealth = healthState(lastSeenRef.current.joints);
   const lidarHealth = healthState(lastSeenRef.current.scan);
-  const localized = localizedSeen && healthState(lastSeenRef.current.mapPose) === 'ok';
+  const localized = patrolLocalized ?? (localizedSeen && healthState(lastSeenRef.current.mapPose) === 'ok');
 
   const HEALTH = [
     {
@@ -611,12 +612,19 @@ export default function NavigationPage({
     }
   };
 
-  const motionReady = navActive && readiness?.server_ok === true &&
-    readiness.runstop_engaged === false && localized &&
-    jointsConnected && driverHealth === 'ok' && scanConnected && lidarHealth === 'ok';
+  const motionBlocker = [
+    [!navActive, "Navigation is not active."],
+    [readiness?.server_ok !== true, "Waiting for a current body-server reading."],
+    [!localized, "Waiting for map localization. Set pose at Stanley’s actual position and heading."],
+    [readiness?.runstop_engaged === true, "Runstop is engaged. Use the patrol enable control in Monitoring."],
+    [readiness?.runstop_engaged !== false, "Waiting for the robot to confirm Runstop status."],
+    [!jointsConnected || driverHealth !== 'ok', "Waiting for current joint states from the driver."],
+    [!scanConnected || lidarHealth !== 'ok', "Waiting for a current filtered LiDAR scan."],
+  ].find(([blocked]) => blocked)?.[1];
+  const motionReady = !motionBlocker;
   const sendGoal = async (pose) => {
     if (!motionReady) {
-      onError?.("Wait for localization, current driver and LiDAR telemetry, and a released Runstop.");
+      onError?.(motionBlocker);
       return;
     }
     onBusy?.(true);
@@ -681,10 +689,13 @@ export default function NavigationPage({
     if (pose.mode === 'initial') {
       // Publish via the backend (reliable) instead of a browser rosbridge publish.
       try {
-        await api('/api/navigation/initial_pose', {
+        const result = await api('/api/navigation/initial_pose', {
           method: 'POST',
           body: JSON.stringify({ x: pose.x, y: pose.y, yaw: pose.yaw ?? 0 }),
         });
+        if (result?.matched === false) {
+          throw new Error("No localization subscriber matched Set pose. Wait for Navigation to start, then set the pose again.");
+        }
         setInitialPoseMarker({ x: pose.x, y: pose.y, yaw: pose.yaw ?? 0 });
         setTimeout(() => setInitialPoseMarker(null), 4000);
         flashNotice('Initial pose sent');
@@ -1291,7 +1302,7 @@ export default function NavigationPage({
               <h3 className="cp-sect__title">Places</h3>
               <span className="cp-sect__count">{locations.length} saved</span>
             </div>
-            <p className="cp-hint">Click a place to send the robot there.</p>
+            <p className="cp-hint">{motionBlocker || 'Click a place to send the robot there.'}</p>
             <div className="cp-cmds cp-cmds--split">
               <button
                 type="button"

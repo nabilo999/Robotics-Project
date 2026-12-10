@@ -270,7 +270,7 @@ export default function Monitoring({
       </div>
       {saved && <p className="monitor-selected"><span>Loaded environment</span> <strong>{saved}</strong></p>}
       {showNavigation ? <details className="monitor-navigation" open={!managed}>
-        <summary>Navigation setup</summary>{navigation}
+        <summary>Navigation setup</summary>{navigation(managed && !demo ? (supervisor?.localized === true) : undefined)}
       </details> : active !== "mapping" && onChooseMap && (
         <button className="secondary" type="button" onClick={onChooseMap}>Choose map</button>
       )}

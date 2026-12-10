@@ -40,6 +40,7 @@ class Monitoring:
             return dict(version=1, mode=self.mode, target=self.target,
                         phase=self.phase, detail=self.detail, stopped=self.stopped,
                         lease=self.robot.driver_lease() if self.mode == "teleoperate" else None,
+                        localized=self.robot.patrol_localized() if self.mode == "patrol" else None,
                         destination=self.destination,
                         patrol2=self.patrol2.snapshot() if self.patrol2 else None,
                         route_active=bool(self.patrol_thread and self.patrol_thread.is_alive()))
@@ -333,6 +334,9 @@ class DemoRobot:
         self.mode = None
 
     def driver_lease(self):
+        return None
+
+    def patrol_localized(self):
         return None
 
     def patrol_route(self, map_name):
