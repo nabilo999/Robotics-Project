@@ -4,7 +4,6 @@ import logging
 import math
 import os
 from collections import deque
-from itertools import cycle
 from pathlib import Path
 import threading
 import time
@@ -12,6 +11,7 @@ import time
 from .maps_api import load_layer, load_semantic_regions
 from .face_access import FaceEncoder, access_result, face_model_paths, match_face
 from .weapon_detection import ConfirmedWeapons, WeaponDetector, bundle_path
+from .landmarks import Landmarks
 
 log = logging.getLogger(__name__)
 UNKNOWN = "Zone unknown"
@@ -75,8 +75,17 @@ def rotate_translate(point, transform):
             t.y + y + q.w * b + q.z * a - q.x * c)
 
 
+def upright_image(cv, frame, source):
+    height, width = frame.shape[:2]
+    if source in {"right_head", "center_head"}:
+        return cv.rotate(frame, cv.ROTATE_90_CLOCKWISE), lambda b: [b[1], height - b[2], b[3], height - b[0]]
+    if source == "left_head":
+        return cv.rotate(frame, cv.ROTATE_90_COUNTERCLOCKWISE), lambda b: [width - b[3], b[0], width - b[1], b[2]]
+    return frame, lambda box: box
+
+
 class CpuDetectors:
-    def __init__(self, model_path=None):
+    def __init__(self, model_path=None, size=416):
         import cv2
         import numpy
 
@@ -89,6 +98,7 @@ class CpuDetectors:
         if self.face.empty():
             raise RuntimeError("OpenCV frontal face cascade could not be loaded.")
         self.objects = None
+        self.size = size
         if model_path:
             if not Path(model_path).is_file() or Path(model_path).suffix not in {".onnx", ".pt"}:
                 raise RuntimeError("Configure a local .onnx or .pt object model file.")
@@ -100,7 +110,7 @@ class CpuDetectors:
     def detect(self, image, confidence=0.35, include_face=True):
         observations = self._face_observations(image) if include_face else []
         if self.objects is not None:
-            prediction = self.objects.predict(image, conf=confidence, device="cpu", verbose=False)[0]
+            prediction = self.objects.predict(image, conf=confidence, device="cpu", imgsz=self.size, max_det=50, verbose=False)[0]
             if prediction.boxes is None:
                 raise RuntimeError("Use a general-object model that returns detection boxes.")
             for box, class_id, score in zip(prediction.boxes.xyxy.tolist(), prediction.boxes.cls.tolist(),
@@ -129,6 +139,10 @@ class Perception:
         self.enabled = threading.Event()
         self.thread = None
         self.registry = registry
+        self.landmarks = Landmarks(maps_root)
+        self.lanes = {}
+        self.inference_ms = {}
+        self.recent_frames = {}
         self.latest = {}
         self.state = "off"
         self.sources = ()
@@ -153,8 +167,12 @@ class Perception:
             self.weapon_alerts = weapon_alerts
             self.state = "starting"
             self.latest.clear()
+            self.recent_frames.clear()
             self.error = None
             self.model = os.environ.get("STRETCH_DETECTOR_WEIGHTS")
+            self.extra_model = os.environ.get("STRETCH_DETECTOR_EXTRA_WEIGHTS")
+            self.lanes.clear()
+            self.inference_ms.clear()
             self.topics = {}
             self.enabled.set()
             self.thread = threading.Thread(target=self._run, daemon=True, name="stretch-perception")
@@ -165,6 +183,7 @@ class Perception:
         with self.lock:
             self.enabled.clear()
             self.latest.clear()
+            self.recent_frames.clear()
             self.state = "off"
             return self.status()
 
@@ -189,15 +208,33 @@ class Perception:
                             item["room_access"] = "review"
             return {"state": self.state, "source": self.sources[0] if self.sources else None, "sources": list(self.sources),
                     "error": getattr(self, "error", None), "publishers": getattr(self, "topics", {}),
-                    "object_model": bool(getattr(self, "model", None)),
-                    "object_model_configured": bool(os.environ.get("STRETCH_DETECTOR_WEIGHTS")),
+                    "object_model": bool(getattr(self, "model", None) or getattr(self, "extra_model", None)),
+                    "object_model_configured": bool(os.environ.get("STRETCH_DETECTOR_WEIGHTS") or
+                                                    os.environ.get("STRETCH_DETECTOR_EXTRA_WEIGHTS")),
                     "face_id": self.face_id, "weapon_alerts": self.weapon_alerts,
                     "face_models_configured": all(face_model_paths()), "weapon_bundle_configured": bundle_path() is not None,
+                    "inference_ms": dict(self.inference_ms), "workers": dict(self.lanes),
                     "observations": observations}
 
+    def enrollment_frame(self, source):
+        if source not in SOURCES:
+            raise ValueError("Select a supported camera.")
+        with self.lock:
+            frame = self.recent_frames.get(source)
+        if frame is None or time.monotonic() - frame[0] > 2.0:
+            raise RuntimeError("Start a detection scan for this camera and wait for current video.")
+        decoder = CpuDetectors()
+        image, _ = upright_image(decoder.cv, decode_frame(decoder, frame[1]), source)
+        size = max(image.shape[:2])
+        if size > 1280:
+            image = decoder.cv.resize(image, None, fx=1280 / size, fy=1280 / size)
+        ok, jpg = decoder.cv.imencode(".jpg", image)
+        if not ok:
+            raise RuntimeError("Could not encode the enrollment frame.")
+        return jpg.tobytes()
+
     def _run(self):
-        node = None
-        executor = None
+        node = executor = spinner = None
         try:
             import rclpy
             from rclpy.executors import SingleThreadedExecutor
@@ -205,11 +242,6 @@ class Perception:
             from sensor_msgs.msg import CameraInfo, CompressedImage, Image
             from tf2_ros import Buffer, TransformListener
 
-            detector = CpuDetectors(self.model)
-            face_encoder = FaceEncoder() if self.face_id else None
-            weapon_detector = WeaponDetector(bundle_path()) if self.weapon_alerts else None
-            # Leave time for the worker to visit every selected camera before a second vote.
-            weapon_votes = ConfirmedWeapons(max_gap=max(3.0, 0.75 * len(self.sources)))
             if not rclpy.ok():
                 rclpy.init(args=None)
             node = rclpy.create_node("stretch_dashboard_perception")
@@ -218,61 +250,47 @@ class Perception:
             feeds = {key: topic for source in self.sources for key, topic in SOURCES[source].items()
                      if key != "color"}
             feeds.update({source: SOURCES[source]["color"] for source in self.sources})
-            buffers = {topic: deque(maxlen=8) for topic in feeds.values()}
+            buffers = {topic: deque(maxlen=8 if "/stereo/" in topic else 1) for topic in feeds.values()}
+            def receive(msg, key, topic):
+                buffers[topic].append(msg)
+                if key in self.sources:
+                    with self.lock:
+                        if self.enabled.is_set():
+                            self.recent_frames[key] = time.monotonic(), msg
+
             for key, topic in feeds.items():
                 msg_type = CameraInfo if key.endswith("_info") else (CompressedImage if topic.endswith("/compressed") else Image)
-                node.create_subscription(msg_type, topic, lambda msg, topic_name=topic: buffers[topic_name].append(msg),
+                node.create_subscription(msg_type, topic, lambda msg, k=key, t=topic: receive(msg, k, t),
                                          qos_profile_sensor_data)
             executor = SingleThreadedExecutor()
             executor.add_node(node)
-            self.state = "waiting for frames"
-            next_pass = 0
-            seen = {}
-            cameras = cycle(self.sources)
-            while self.enabled.is_set():
-                executor.spin_once(timeout_sec=0.03)
-                now = time.monotonic()
-                if now < next_pass:
-                    continue
-                source = next(cameras)
+            spinner = threading.Thread(target=executor.spin, daemon=True, name="perception-ros")
+            spinner.start()
+            lanes = {"faces": self._face_inference}
+            if self.model or self.extra_model:
+                lanes["objects"] = self._object_inference
+            if self.weapon_alerts:
+                lanes["weapon review"] = self._weapon_inference
+            workers = [threading.Thread(target=self._process_frames, args=(name, infer, node, buffers, tf),
+                                        daemon=True, name=f"perception-{name}") for name, infer in lanes.items()]
+            for worker in workers:
+                worker.start()
+            while self.enabled.is_set() and any(worker.is_alive() for worker in workers):
                 self.topics = {topic: node.count_publishers(topic) for topic in buffers}
-                context = self.robot_context()
-                if context is None:
+                if self.robot_context() is None:
                     self.stop()
                     break
-                topics = SOURCES[source]
-                color_buffer = buffers[topics["color"]]
-                color = color_buffer[-2] if len(color_buffer) >= 2 and source == "head_stereo" else (color_buffer[-1] if color_buffer else None)
-                age = node.get_clock().now().nanoseconds / 1e9 - stamp(color.header) if color else math.inf
-                if color is None or color is seen.get(source) or not -0.1 <= age <= 1.0:
-                    if not self.latest or all(now - result[0] > 2.5 for result in self.latest.values()):
-                        self.state = "waiting for current frames"
-                    continue
-                next_pass = now + 0.5
-                seen[source] = color
-                image = decode_frame(detector, color)
-                stamp_sec = stamp(color.header)
-                observations = detector.detect(image, include_face=face_encoder is None)
-                if face_encoder:
-                    identities = self.registry.snapshot()
-                    for box, embedding in face_encoder.observations(image):
-                        observations.append({
-                            "label": "face presence", "box": box, "confidence": None,
-                            "face_match": match_face(embedding, identities) if embedding else None,
-                        })
-                if weapon_detector:
-                    observations.extend(weapon_votes.update(source, stamp_sec, weapon_detector.detect(image)))
-                projection = None
-                if source == "head_stereo" and observations:
-                    frames = {name: min(messages, key=lambda msg: abs(stamp(msg.header) - stamp_sec), default=None)
-                              for name, topic in topics.items() if name != "color"
-                              for messages in [buffers[topic]]}
-                    projection = stereo_projection(detector, image, {**frames, "color": color}, tf)
-                results = self._assign(observations, projection, context[1], image.shape, stamp_sec, source)
                 with self.lock:
-                    if self.enabled.is_set() and time.monotonic() - now + max(0, age) < 2.5:
-                        self.latest[source] = (now - max(0, age), context, results)
-                        self.state = "active"
+                    now = time.monotonic()
+                    self.state = ("active" if any(now - item[0] < 2.5 for item in self.latest.values())
+                                  else "starting models" if len(self.lanes) < len(lanes)
+                                  else "waiting for current frames")
+                time.sleep(0.15)
+            for worker in workers:
+                worker.join()
+            if self.enabled.is_set():
+                self.state = "error"
+                self.error = "Camera detection workers exited. Check their status and the API log."
         except Exception as exc:
             log.exception("Optional perception stopped")
             if self.enabled.is_set():
@@ -282,8 +300,95 @@ class Perception:
             self.enabled.clear()
             if executor is not None:
                 executor.shutdown(timeout_sec=1)
+            if spinner is not None:
+                spinner.join(timeout=1)
             if node is not None:
                 node.destroy_node()
+
+    def _face_inference(self):
+        decoder = CpuDetectors()
+        encoder = FaceEncoder() if self.face_id else None
+
+        def detect(image, _source, _stamp):
+            if encoder is None:
+                return decoder.detect(image)
+            identities = self.registry.snapshot()
+            return [{"label": "face presence", "box": box, "confidence": None,
+                     "face_match": match_face(embedding, identities) if embedding else None}
+                    for box, embedding in encoder.observations(image)]
+
+        return decoder, detect
+
+    def _object_inference(self):
+        models = [CpuDetectors(path, size) for path, size in
+                  ((self.model, 416), (self.extra_model, 640)) if path]
+        counters = {source: 0 for source in self.sources}
+
+        def detect(image, source, _stamp):
+            index = counters[source]
+            counters[source] = (index + 1) % len(models)
+            observations = models[index].detect(image, include_face=False)
+            return [dict(item, kind="object") for item in observations]
+
+        return models[0], detect
+
+    def _weapon_inference(self):
+        decoder = CpuDetectors()
+        detector = WeaponDetector(bundle_path())
+        votes = ConfirmedWeapons(max_gap=max(3.0, 0.75 * len(self.sources)))
+        return decoder, lambda image, source, observed_at: votes.update(source, observed_at, detector.detect(image))
+
+    def _process_frames(self, lane, inference, node, buffers, tf):
+        try:
+            decoder, detect = inference()
+            self.lanes[lane] = "Ready"
+            seen = {}
+            while self.enabled.is_set():
+                context = self.robot_context()
+                if context is None:
+                    return
+                worked = False
+                for source in self.sources:
+                    if not self.enabled.is_set():
+                        return
+                    topics = SOURCES[source]
+                    color = tuple(buffers[topics["color"]])
+                    if not color:
+                        continue
+                    color = color[-2] if len(color) > 1 and source == "head_stereo" else color[-1]
+                    observed_at = stamp(color.header)
+                    age = node.get_clock().now().nanoseconds / 1e9 - observed_at
+                    if observed_at <= seen.get(source, -math.inf) or not -0.1 <= age <= 1.0:
+                        continue
+                    seen[source] = observed_at
+                    started = time.monotonic()
+                    worked = True
+                    try:
+                        image = decode_frame(decoder, color)
+                    except ValueError:
+                        continue
+                    upright, restore = upright_image(decoder.cv, image, source)
+                    observations = [dict(item, box=restore(item["box"]))
+                                    for item in detect(upright, source, observed_at)]
+                    project = None
+                    if source == "head_stereo" and observations:
+                        frames = {name: min(tuple(buffers[topic]),
+                                            key=lambda msg: abs(stamp(msg.header) - observed_at), default=None)
+                                  for name, topic in topics.items() if name != "color"}
+                        project = stereo_projection(decoder, image, {**frames, "color": color}, tf)
+                    results = self._assign(observations, project, context[1], image.shape, observed_at, source)
+                    elapsed = time.monotonic() - started
+                    with self.lock:
+                        if self.enabled.is_set() and self.robot_context() == context and elapsed + max(0, age) < 2.5:
+                            self.latest[lane, source] = (started - max(0, age), context, results)
+                            self.inference_ms[lane] = round(elapsed * 1000)
+                            if lane == "objects" and context[1] and project:
+                                self.landmarks.observe(context[1], results, observed_at)
+                time.sleep(0.05 if worked else 0.10)
+        except Exception as exc:
+            log.exception("Perception worker %s failed", lane)
+            with self.lock:
+                self.lanes[lane] = f"Error: {exc}"
 
     def _assign(self, observations, projection, map_name, shape, time_stamp, source="right_head"):
         grid, rooms = None, []

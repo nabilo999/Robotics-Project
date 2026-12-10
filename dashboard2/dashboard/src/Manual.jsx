@@ -20,6 +20,14 @@ const directions = [
   [ArrowRight, "Turn right", 0, -0.25],
   [ArrowDown, "Backward", -0.1, 0],
 ];
+const lateralDirections = [
+  ["Strafe left", 0.08], ["Strafe right", -0.08],
+];
+const joints = [
+  ["Lift", "lift_joint", 0.035], ["Arm extension", "arm_joint", 0.035],
+  ["Wrist yaw", "wrist_yaw_joint", 0.18], ["Wrist pitch", "wrist_pitch_joint", 0.18],
+  ["Wrist roll", "wrist_roll_joint", 0.18], ["Gripper", "gripper_joint", 0.015],
+];
 const peerCameras = [
   { id: "overhead", label: "Head camera" },
   { id: "gripper", label: "Gripper camera" },
@@ -51,6 +59,8 @@ export default forwardRef(function Manual({
   const [streams, setStreams] = useState({});
   const [view, selectView] = useState("overhead");
   const [headAngle, setHeadAngle] = useState("right");
+  const [controlMode, setControlMode] = useState("basic");
+  const [gamepadOnline, setGamepadOnline] = useState(false);
   const held = useRef(null),
     robot = useRef(null),
     permitted = useRef(false),
@@ -208,18 +218,94 @@ export default forwardRef(function Manual({
       onPose(null);
     };
   }, [joined, enabled, onStatus, onConnectionError, onMap, onPose]);
-  function press(linear, angular) {
+  function hold(send) {
     stop();
-    if (!permitted.current || (!linear && !angular)) return;
-    const action = robot.current.driveBase(linear, 0, angular);
+    if (!permitted.current || !robot.current) return;
+    const action = send(robot.current);
     held.current = {
       action,
       timer: setInterval(() => {
-        if (permitted.current) action.affirm();
+        if (permitted.current) action.affirm?.();
         else stop();
       }, 150),
     };
   }
+  const press = (x, yaw, y = 0) => {
+    if (x || y || yaw) hold((remote) => remote.driveBase(x, y, yaw));
+    else stop();
+  };
+  function holdButton(action) {
+    return {
+      onPointerDown: (event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        action();
+      },
+      onPointerUp: stop, onPointerCancel: stop, onLostPointerCapture: stop, onBlur: stop,
+      onKeyDown: (event) => {
+        if (![" ", "Enter"].includes(event.key)) return;
+        event.preventDefault();
+        if (!event.repeat) action();
+      },
+      onKeyUp: stop,
+    };
+  }
+  useEffect(() => {
+    if (controlMode !== "gamepad" || !ready) return undefined;
+    let frame;
+    let armed = false;
+    let last = '';
+    const reset = () => { armed = false; last = ''; stop(); };
+    const axis = (value) => Math.abs(value || 0) > 0.16 ? Math.round(value * 12) / 12 : 0;
+    function poll() {
+      const pad = Array.from(navigator.getGamepads?.() || []).find((item) => item?.mapping === "standard");
+      setGamepadOnline(Boolean(pad));
+      if (!pad || document.hidden || !document.hasFocus() || !permitted.current) {
+        reset();
+      } else if ((pad.buttons[7]?.value || 0) < 0.5) {
+        if (last) stop();
+        last = '';
+        armed = true;
+      } else if (armed) {
+        if (pad.buttons[4]?.pressed) {
+          const candidates = [
+            ["lift_joint", -axis(pad.axes[1]) * 0.035],
+            ["arm_joint", axis(pad.axes[0]) * 0.035],
+            ["wrist_yaw_joint", -axis(pad.axes[2]) * 0.18],
+            ["wrist_pitch_joint", -axis(pad.axes[3]) * 0.18],
+          ];
+          const [joint, speed] = candidates.reduce((current, item) =>
+            Math.abs(item[1]) > Math.abs(current[1]) ? item : current);
+          const next = joint + ":" + speed;
+          if (next !== last) {
+            if (speed) hold((remote) => remote.setJointVelocity(joint, speed));
+            else stop();
+            last = next;
+          }
+        } else {
+          const x = -axis(pad.axes[1]) * 0.12;
+          const y = -axis(pad.axes[0]) * 0.10;
+          const yaw = -axis(pad.axes[2]) * 0.25;
+          const next = [x, y, yaw].join(",");
+          if (next !== last) {
+            press(x, yaw, y);
+            last = next;
+          }
+        }
+      }
+      frame = requestAnimationFrame(poll);
+    }
+    window.addEventListener("blur", reset);
+    window.addEventListener("gamepaddisconnected", reset);
+    frame = requestAnimationFrame(poll);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("blur", reset);
+      window.removeEventListener("gamepaddisconnected", reset);
+      stop();
+    };
+  }, [controlMode, ready]);
+
   const cameraOptions = peerCameras.filter(({ id }) => streams[id]);
   const selectedCamera = view === "all" || streams[view] ? view : cameraOptions[0]?.id;
   const peerVideoVisible = enabled && cameraOptions.length > 0 && state !== "Connection lost";
@@ -257,6 +343,13 @@ export default forwardRef(function Manual({
       </section>
       <section className="monitor-card monitor-drive">
         <h2>Teleoperation</h2>
+        <label className="field">Control mode
+          <select value={controlMode} onChange={(event) => { stop(); setControlMode(event.target.value); }}>
+            <option value="basic">Basic arrows</option>
+            <option value="advanced">Advanced base, arm and wrist</option>
+            <option value="gamepad">Gamepad connected to this browser</option>
+          </select>
+        </label>
         {enabled && session.mode !== "demo" &&
           import.meta.env.VITE_VERIFIED_BASE_TIMEOUT !== "1" && (
             <p>
@@ -264,7 +357,7 @@ export default forwardRef(function Manual({
               and status are available.
             </p>
           )}
-        <div className="pad">
+        {controlMode !== "gamepad" && <div className="pad">
           {directions.map(([Icon, label, lin, ang], i) => (
             <button
               key={label}
@@ -272,27 +365,31 @@ export default forwardRef(function Manual({
               aria-label={label}
               title={label}
               disabled={!ready || !canDrive}
-              onPointerDown={(e) => {
-                if (!e.isPrimary || e.button !== 0) return;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                press(lin, ang);
-              }}
-              onPointerCancel={stop}
-              onLostPointerCapture={stop}
-              onPointerUp={stop}
-              onBlur={stop}
-              onKeyDown={(e) => {
-                if ([" ", "Enter"].includes(e.key)) {
-                  e.preventDefault();
-                  if (!e.repeat) press(lin, ang);
-                }
-              }}
-              onKeyUp={stop}
+              {...holdButton(() => press(lin, ang))}
             >
               <Icon size={20} />
             </button>
           ))}
-        </div>
+        </div>}
+        {controlMode === "advanced" && <div className="advanced-drive">
+          <div className="monitor-buttons">{lateralDirections.map(([label, speed]) => (
+            <button type="button" key={label} disabled={!ready || !canDrive}
+              {...holdButton(() => press(0, 0, speed))}>{label}</button>
+          ))}</div>
+          {joints.map(([name, joint, rate]) => <div className="advanced-joint" key={joint}>
+            <span>{name}</span>
+            {[-1, 1].map((sign) => <button type="button" key={sign} disabled={!ready || !canDrive}
+              aria-label={`${name} ${sign < 0 ? 'decrease' : 'increase'}`}
+              {...holdButton(() => hold((remote) => remote.setJointVelocity(joint, rate * sign)))}>
+              {sign < 0 ? "−" : "+"}
+            </button>)}
+          </div>)}
+        </div>}
+        {controlMode === "gamepad" && <p role="status">
+          {!ready ? "Enable controls and connect the operator first."
+            : gamepadOnline ? "Hold the right trigger to drive. Also hold the left bumper for lift, arm, and wrist controls."
+              : "Connect a standard USB or Bluetooth gamepad and press a button."}
+        </p>}
         {enabled && (
           <button className="secondary" onClick={() => setJoined(!joined)}>
             {joined

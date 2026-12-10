@@ -34,6 +34,7 @@ from stretch4_nav_webapp.clearance import Clearance, load_clearance, save_cleara
 from stretch4_nav_webapp.exploration import validate_area, write_mask
 from stretch4_nav_webapp.face_access import FaceEncoder, FaceRegistry, MAX_PHOTO
 from stretch4_nav_webapp.perception import Perception, SOURCES
+from stretch4_nav_webapp.patrol_mapping import PatrolMap
 from stretch4_nav_webapp.map_transform import (
     explored_bounds,
     has_backup,
@@ -277,6 +278,17 @@ class GoalBody(BaseModel):
 class RouteBody(BaseModel):
     map_name: str
     location_ids: list[str] = Field(min_length=1, max_length=50)
+    maintain_map: bool = True
+
+
+class PatrolBody(BaseModel):
+    waypoints: list[GoalBody] = Field(max_length=50)
+
+
+class PatrolStartBody(BaseModel):
+    map_name: str
+    laps: int = Field(1, ge=1, le=10)
+    maintain_map: bool = True
 
 
 class ClearanceBody(BaseModel):
@@ -286,6 +298,7 @@ class ClearanceBody(BaseModel):
 
 
 class AutoMapBody(BaseModel):
+    arm_scan: bool = False
     name: str = Field(pattern=r"^[\w-]{1,80}$")
     minutes: float = Field(gt=0, le=120, allow_inf_nan=False)
     bounds: tuple[float, float, float, float]
@@ -370,13 +383,26 @@ def create_app(
 
     def _stop_auto():
         nonlocal auto_files
+        robot.disable_arm_scan()
         pm.stop_mode()
         robot.release_auto_gate()
         if auto_files is not None:
             auto_files.cleanup()
             auto_files = None
 
-    automation = Automation(robot, lambda name: save_map_from_slam(maps_root, name), _stop_auto)
+    def _save_auto(name):
+        saved = save_map_from_slam(maps_root, name)
+        scan = robot.arm_scan
+        if scan is not None and scan.images:
+            try:
+                saved["arm_scan_images"] = scan.save_captures(maps_root / name)
+            except OSError:
+                logger.exception("Occupancy map saved but could not copy Auto Map arm captures")
+                saved["arm_scan_error"] = "Could not save all arm scan images."
+        return saved
+
+    automation = Automation(robot, _save_auto, _stop_auto)
+    automation.patrol_map = PatrolMap(maps_root, robot.patrol_sample, automation.lock)
     app.state.automation = automation
 
     def _perception_context():
@@ -393,6 +419,15 @@ def create_app(
         automation.closed.set()
         if automation.worker is not None:
             automation.worker.join(timeout=6)
+        automation._end_patrol()
+        if automation.patrol_map.thread is not None:
+            automation.patrol_map.thread.join(timeout=3)
+        if robot.arm_scan is not None:
+            try:
+                robot.arm_scan.stop()
+            except RuntimeError:
+                logger.exception("Arm scan stop unconfirmed while closing the dashboard.")
+                robot.emergency_stop()
         robot.close()
 
     def _serialized(fn):
@@ -559,6 +594,11 @@ def create_app(
         if os.environ.get("STRETCH_HEAD_CAMERAS") == "all":
             launches = [command.replace("use_left:=false", "use_left:=true").replace("use_center:=false", "use_center:=true")
                         if "luxonis.launch.py" in command else command for command in launches]
+        if os.environ.get("STRETCH_HEAD_CAMERAS") == "right":
+            launches = [command.replace("use_left:=true", "use_left:=false").replace("use_center:=true", "use_center:=false")
+                        if "luxonis.launch.py" in command else command for command in launches]
+            streams = [stream for stream in streams if stream["id"] not in {"left_head", "center_head"}]
+            stereo = False
         if stereo:
             launches = [command.replace("use_left:=false", "use_left:=true") +
                         " use_stereo:=true stereo_max_rate:=5.0"
@@ -622,16 +662,86 @@ def create_app(
 
         threading.Thread(target=worker, daemon=True, name="camera-post-start").start()
 
+    camera_fallback = False
+
     def _start_camera() -> None:
+        nonlocal camera_fallback
         cam = _camera_config()
         mp = pm.processes.get("camera")
         if mp and mp.running:
             return
+        camera_fallback = False
         for i, launch in enumerate(cam["launches"]):
+            gripper = pm.processes.get("camera:gripper")
+            if gripper and gripper.running and "gripper_camera.launch.py" in launch:
+                continue
             name = "camera" if i == 0 else f"camera:{i}"
             pm.start(name, shlex.split(launch))
         if cam["post_start"]:
             _run_camera_post_start(cam["post_start"])
+        head = pm.processes.get("camera")
+        stock = cam["topic"] == SOURCES["right_head"]["color"]
+        if head and stock and cam["launches"] and "luxonis.launch.py" in cam["launches"][0]:
+            args = shlex.split(cam["launches"][0])
+            if "use_left:=true" in args or "use_center:=true" in args:
+                threading.Thread(target=_watch_head_camera, args=(head,), daemon=True,
+                                 name="head-camera-fallback").start()
+
+    def _watch_head_camera(head) -> None:
+        nonlocal camera_fallback
+        if head.running and _head_frames_arrive(head):
+            return
+        with automation.lock:
+            if (automation.closed.is_set() or pm.processes.get("camera") is not head or
+                    discovery.running() or not link.connected):
+                return
+            camera_fallback = True
+            logger.warning("Multi-camera head launch failed or delivered no right frames. Trying the right camera alone.")
+            pm.start("camera", shlex.split(
+                "ros2 launch stretch_core luxonis.launch.py use_left:=false use_center:=false use_right:=true"
+            ))
+
+    def _head_frames_arrive(head) -> bool:
+        # Inspect a real JPEG so an advertised publisher with a stalled device
+        # cannot suppress the compatibility retry. This probe never decodes it.
+        try:
+            import rclpy
+            from rclpy.context import Context
+            from rclpy.executors import SingleThreadedExecutor
+            from rclpy.qos import qos_profile_sensor_data
+            from rclpy.signals import SignalHandlerOptions
+            from sensor_msgs.msg import CompressedImage
+        except ImportError:
+            # Without ROS bindings only an observable process exit can trigger the retry.
+            return not automation.closed.wait(0.25) and head.running
+
+        context = Context()
+        node = executor = None
+        try:
+            rclpy.init(args=None, context=context, signal_handler_options=SignalHandlerOptions.NO)
+            node = rclpy.create_node("dashboard_head_camera_probe", context=context)
+            received = threading.Event()
+            node.create_subscription(CompressedImage, SOURCES["right_head"]["color"],
+                                     lambda message: received.set() if message.data else None,
+                                     qos_profile_sensor_data)
+            executor = SingleThreadedExecutor(context=context)
+            executor.add_node(node)
+            deadline = time.monotonic() + 40
+            while (time.monotonic() < deadline and head.running and pm.processes.get("camera") is head
+                   and not automation.closed.is_set()):
+                executor.spin_once(timeout_sec=0.25)
+                if received.is_set():
+                    return True
+            return False
+        except RuntimeError:
+            logger.exception("Unable to inspect the head camera feed")
+            return head.running
+        finally:
+            if executor is not None:
+                executor.shutdown()
+            if node is not None:
+                node.destroy_node()
+            context.try_shutdown()
 
     def _camera_proc_names() -> list[str]:
         return [n for n in pm.processes if n == "camera" or n.startswith("camera:")]
@@ -639,19 +749,28 @@ def create_app(
     @app.get("/api/camera/status")
     def camera_status():
         cam = _camera_config()
-        names = _camera_proc_names()
-        # The first process is the camera driver — the one whose liveness matters.
-        mp = pm.processes.get("camera")
+        processes = {name: proc for name, proc in list(pm.processes.items())
+                     if name == "camera" or name.startswith("camera:")}
+        head = processes.get("camera")
+        streams = cam["streams"]
+        if head is None and "camera:gripper" in processes:
+            streams = [item for item in streams if item["id"] in {"left_gripper", "right_gripper"}]
+        if camera_fallback:
+            streams = [item for item in streams if item["id"] not in {"left_head", "center_head", "head_stereo"}]
         return {
-            "running": bool(mp and mp.running),
-            "processes": names,
+            "running": any(proc.running for proc in processes.values()),
+            "head_fallback": camera_fallback,
+            "head_error": "Head camera launch exited. Check the head camera log on Stretch."
+                          if head and not head.running else None,
+            "processes": list(processes),
             "topic": cam["topic"],
             "rotate_deg": cam["rotate_deg"],
             "label": cam["label"],
-            "streams": cam["streams"],
+            "streams": streams,
         }
 
     @app.post("/api/camera/start")
+    @_serialized
     def camera_start():
         _require_connected()
         if discovery.running():
@@ -663,6 +782,7 @@ def create_app(
         return camera_status()
 
     @app.post("/api/camera/stop")
+    @_serialized
     def camera_stop():
         for name in _camera_proc_names():
             pm.stop(name)
@@ -788,6 +908,12 @@ def create_app(
     def perception_stop():
         return perception.stop()
 
+    @app.get("/api/perception/enrollment-frame/{source}")
+    def enrollment_frame(source: str, request: Request):
+        _require_face_local(request)
+        frame = _auto_request(perception.enrollment_frame, source)
+        return {"photo_base64": base64.b64encode(frame).decode("ascii")}
+
     @app.get("/api/perception/faces")
     def face_list(request: Request):
         _require_face_local(request)
@@ -855,15 +981,25 @@ def create_app(
         robot.disarm()
         robot.tf.clear()
         robot.map = (0, None)
+        robot.latest_scan = None
         robot.mask_info = None
         robot.costmaps.clear()
         auto_files = TemporaryDirectory(prefix="stretch-auto-map-")
         try:
             mask = write_mask(auto_files.name, body.bounds, body.keepouts)
             robot.attach_auto_gate()
+            if body.arm_scan:
+                robot.enable_arm_scan(Path(auto_files.name) / "arm-scan")
             command = ["ros2", "launch", str(PKG_DIR / "config" / "auto_mapping.launch.py"), f"mask:={mask}"]
-            response = automation.start_auto(body.name, body.minutes * 60,
-                                             lambda: pm.set_active_mode("auto_mapping", command))
+
+            def launch():
+                pm.set_active_mode("auto_mapping", command)
+                if body.arm_scan:
+                    camera = next((entry for entry in _camera_config()["launches"] if "gripper_camera.launch.py" in entry),
+                                  "ros2 launch stretch_core gripper_camera.launch.py")
+                    pm.start("camera:gripper", shlex.split(camera))
+
+            response = automation.start_auto(body.name, body.minutes * 60, launch)
             return response
         except Exception as exc:
             _stop_auto()
@@ -909,6 +1045,7 @@ def create_app(
         return {"maps": list_maps(maps_root), "maps_dir": str(maps_root)}
 
     @app.post("/api/maps/{name}/setup")
+    @_serialized
     def maps_setup(name: str):
         """Copy a map that isn't in the app's layout into maps/<name>/.
 
@@ -934,6 +1071,7 @@ def create_app(
             raise HTTPException(400, str(exc)) from exc
 
     @app.post("/api/maps/{name}/layer/{layer}")
+    @_serialized
     def maps_layer_save(name: str, layer: str, body: LayerSaveBody):
         meta = {}
         if body.resolution is not None:
@@ -993,6 +1131,7 @@ def create_app(
             raise HTTPException(404, str(exc)) from exc
 
     @app.post("/api/maps/{name}/transform")
+    @_serialized
     def post_transform(name: str, body: TransformBody):
         try:
             return transform_map(
@@ -1008,11 +1147,54 @@ def create_app(
             raise HTTPException(400, str(exc)) from exc
 
     @app.post("/api/maps/{name}/transform/undo")
+    @_serialized
     def post_transform_undo(name: str):
         try:
             return restore_backup(maps_root, name)
         except FileNotFoundError as exc:
             raise HTTPException(404, str(exc)) from exc
+
+    def _patrol_path(name):
+        yaml = occupancy_yaml(maps_root, name).resolve()
+        if yaml.parent.parent != maps_root.resolve() or not yaml.is_file():
+            raise HTTPException(404, "Map not found.")
+        return yaml.with_suffix(".patrol.json")
+
+    @app.get("/api/maps/{name}/landmarks")
+    def map_landmarks(name: str):
+        _patrol_path(name)
+        return {"landmarks": perception.landmarks.read(name)}
+
+    @app.get("/api/maps/{name}/patrol")
+    @_serialized
+    def get_patrol(name: str):
+        path = _patrol_path(name)
+        return PatrolBody.model_validate_json(path.read_text(encoding="utf-8")) if path.exists() else PatrolBody(waypoints=[])
+
+    @app.put("/api/maps/{name}/patrol")
+    @_serialized
+    def save_patrol(name: str, body: PatrolBody):
+        path = _patrol_path(name)
+        temporary = path.with_suffix(".patrol.tmp")
+        temporary.write_text(body.model_dump_json(), encoding="utf-8")
+        temporary.replace(path)
+        return body
+
+    @app.post("/api/navigation/patrol")
+    @_serialized
+    def start_patrol(body: PatrolStartBody):
+        _motion_request()
+        name = body.map_name
+        if name != ctx.extras.get("nav_map_name"):
+            raise HTTPException(409, "The patrol map must match the active navigation map.")
+        waypoints = get_patrol(name).waypoints
+        if not waypoints:
+            raise HTTPException(422, "Draw and save at least one patrol waypoint.")
+        if len(waypoints) * body.laps > 50:
+            raise HTTPException(422, "A patrol may visit up to 50 waypoints across all laps.")
+        stops = [dict(point.model_dump(), name=f"Lap {lap} · waypoint {index}")
+                 for lap in range(1, body.laps + 1) for index, point in enumerate(waypoints, 1)]
+        return _auto_request(automation.start_navigation, "route", name, stops, body.maintain_map)
 
     @app.get("/api/maps/{name}/locations")
     def get_locations(name: str):
@@ -1083,7 +1265,7 @@ def create_app(
             except ValueError as exc:
                 raise HTTPException(422, f"Saved location {key!r} is invalid.") from exc
             stops.append({**pose, "id": key, "name": loc.get("name", key)})
-        return _auto_request(automation.start_navigation, "route", body.map_name, stops)
+        return _auto_request(automation.start_navigation, "route", body.map_name, stops, body.maintain_map)
 
     @app.post("/api/navigation/cancel")
     @_serialized

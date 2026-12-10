@@ -44,7 +44,7 @@ class FixtureDetector:
     cv = cv2
     np = np
 
-    def __init__(self, _model):
+    def __init__(self, _model=None, _size=416):
         pass
 
     def detect(self, image, include_face=True):
@@ -66,6 +66,8 @@ def main():
                 return {item["source"]: int(item["label"]) for item in scan.status()["observations"]}
 
             until(lambda: observations() == node.sources, 10)
+            frame = scan.enrollment_frame("left_head")
+            assert cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_COLOR).shape == (60, 40, 3)
             node.paused.add("center_head")
             remaining = {source: value for source, value in node.sources.items() if source != "center_head"}
             until(lambda: observations() == remaining, 8)

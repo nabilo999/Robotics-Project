@@ -157,6 +157,7 @@ export class RemoteRobot extends React.Component<{}, any> {
         this.robotChannel(cmd);
 
         return {
+            affirm: () => this.robotChannel(cmd),
             stop: () => {
                 let stopEvent: SetJointVelocityCommand = {
                     type: "setJointVelocity",

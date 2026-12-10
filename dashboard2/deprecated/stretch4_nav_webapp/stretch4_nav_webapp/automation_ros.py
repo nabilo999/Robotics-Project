@@ -21,11 +21,14 @@ def wait_for(future, seconds):
 
 
 class NavGoal:
-    def __init__(self, handle, odometry, diagnostics=lambda: []):
+    def __init__(self, handle, odometry, diagnostics=lambda: [], transforms=lambda: {}, stop_controller=lambda: None):
         self.id = bytes(handle.goal_id.uuid).hex()
         self.handle = handle
         self.odometry = odometry
         self.diagnostics = diagnostics
+        self.transforms = transforms
+        self.stop_controller = stop_controller
+        self.failed = False
         self.future = handle.get_result_async()
 
     def result(self):
@@ -33,8 +36,11 @@ class NavGoal:
 
     def _result(self, response):
         result = action_result(response)
-        if result["state"] != "reached":
+        self.failed = result["state"] != "reached"
+        if self.failed:
             result["nav2_logs"] = self.diagnostics()
+            if result["error_code"] == 102:
+                result["transforms"] = self.transforms()
         return result
 
     def cancel(self):
@@ -47,6 +53,8 @@ class NavGoal:
         return {**response, "stop_confirmed": True}
 
     def confirm_stop(self):
+        if self.failed:
+            self.stop_controller()
         confirm_stationary(self.odometry)
 
 
@@ -86,19 +94,23 @@ class RosAutomation:
         self.inflation_applied = None
         self.node = None
         self.cmd = None
+        self.arm_scan = None
         self.bounds = None
         self.keepouts = []
         self.lease = 0
         self.odom = (0, math.inf, math.inf)
         self.scan = 0
+        self.latest_scan = None
         self.map = (0, None)
         self.costmaps = {}
+        self.costmap_frames = {}
         self.driver_mode = None
         self.runstop = None
         self.runstop_latched = False
         self.last_twist = None
         self.pending_acceptance = None
         self.action_goals = {}
+        self.controller_goals = {}
         self.lifecycles = {}
         self.lifecycle_futures = {}
         self.errors = deque(maxlen=40)
@@ -108,6 +120,7 @@ class RosAutomation:
             return
         import rclpy
         from action_msgs.msg import GoalStatusArray
+        from action_msgs.srv import CancelGoal
         from geometry_msgs.msg import PolygonStamped, Twist
         from lifecycle_msgs.srv import GetState
         from nav2_msgs.action import ComputePathToPose, NavigateToPose
@@ -131,6 +144,8 @@ class RosAutomation:
         self.nav = ActionClient(self.node, NavigateToPose, "/navigate_to_pose")
         self.planner = ActionClient(self.node, ComputePathToPose, "/compute_path_to_pose")
         self.runstop_client = self.node.create_client(SetBool, "/runstop_the_robot")
+        self.controller_cancel = self.node.create_client(CancelGoal, "/follow_path/_action/cancel_goal")
+        self.controller_cancel_request = CancelGoal.Request
         self.lifecycle_request = GetState.Request
         self.lifecycle_clients = {name: self.node.create_client(GetState, f"/{name}/get_state")
                                   for name in ("bt_navigator", "planner_server", "controller_server")}
@@ -150,7 +165,7 @@ class RosAutomation:
         for name in ("local_costmap", "global_costmap"):
             self.node.create_subscription(
                 OccupancyGrid, f"/{name}/costmap",
-                lambda msg, key=name: self.costmaps.update({key: time.monotonic()}),
+                lambda msg, key=name: self._costmap(key, msg),
                 qos_profile_sensor_data,
             )
         self.mask_info = None
@@ -160,6 +175,7 @@ class RosAutomation:
         self.node.create_subscription(Log, "/rosout", self._nav_log, qos_profile_sensor_data)
         self.node.create_subscription(Bool, "/is_runstopped", self._runstop, latched)
         self.node.create_subscription(GoalStatusArray, "/navigate_to_pose/_action/status", self._action_status, latched)
+        self.node.create_subscription(GoalStatusArray, "/follow_path/_action/status", self._controller_status, latched)
         self.node.create_subscription(String, "/mode", lambda msg: setattr(self, "driver_mode", msg.data), latched)
         self.node.create_subscription(Twist, "/dashboard/auto_cmd_vel", self._twist, 1)
         # The timer stops forwarding within 0.8 s if the state machine stalls.
@@ -184,6 +200,7 @@ class RosAutomation:
 
     def close(self):
         self.disarm()
+        self.disable_arm_scan()
         self.gamepad_watch_stop.set()
         if self.gamepad_watch is not None:
             self.gamepad_watch.join(timeout=2.1)
@@ -197,6 +214,31 @@ class RosAutomation:
 
         self.disarm()
         self.cmd = self.node.create_publisher(Twist, "/cmd_vel", 1)
+
+    def enable_arm_scan(self, directory):
+        from .arm_scan import ArmScan
+
+        directory.mkdir(parents=True, exist_ok=True)
+        self.disable_arm_scan()
+        self.arm_scan = ArmScan(self.node, directory, self._valid_stamp, lambda: self.odom,
+                                self._arm_clearance, self._arm_interlock)
+
+    def disable_arm_scan(self):
+        scan, self.arm_scan = self.arm_scan, None
+        if scan is not None:
+            scan.close()
+
+    def _arm_clearance(self):
+        scan = self.latest_scan
+        if scan is None or not self._valid_stamp(scan.header, 0.7):
+            return None
+        transform = self._base_transform(scan.header, use_stamp=True)
+        return nearest_return(scan, transform) if transform is not None else None
+
+    def _arm_interlock(self):
+        if self.action_goals or self.controller_goals:
+            return "Waiting for Nav2 to release the base before moving the arm."
+        return self.issue("auto")
 
     def release_auto_gate(self):
         self.disarm()
@@ -213,10 +255,26 @@ class RosAutomation:
     def _scan(self, msg):
         if self._valid_stamp(msg.header, 1.5) and len(msg.ranges) > 0:
             self.scan = time.monotonic()
+            self.latest_scan = msg
             if self.clearance.enabled:
                 transform = self._base_transform(msg.header, use_stamp=False)
                 if transform is not None:
                     self.clearance_scan = self.scan, nearest_return(msg, transform)
+
+    def patrol_sample(self):
+        from rclpy.time import Time
+        from tf2_ros import TransformException
+
+        scan, (_, grid) = self.latest_scan, self.map
+        if (scan is None or grid is None or self.active_mode() != "navigation" or self.runstop is not False
+                or self.runstop_latched or self.gamepad_running or self.driver_mode != "navigation"
+                or time.monotonic() - self.odom[0] > 0.7 or not self._valid_stamp(scan.header, 1.0)):
+            return None
+        try:
+            transform = self.tf.lookup_transform("map", scan.header.frame_id, Time.from_msg(scan.header.stamp))
+        except TransformException:
+            return None
+        return scan, transform.transform, grid
 
     def _base_transform(self, header, use_stamp):
         from rclpy.time import Time
@@ -308,9 +366,19 @@ class RosAutomation:
         self.action_goals = {bytes(entry.goal_info.goal_id.uuid).hex(): entry.status
                              for entry in msg.status_list if 1 <= entry.status <= 3}
 
+    def _controller_status(self, message):
+        self.controller_goals = {bytes(entry.goal_info.goal_id.uuid).hex(): entry.status
+                                 for entry in message.status_list if entry.status in {1, 2, 3}}
+
     def _nav_log(self, msg):
         nodes = ("planner_server", "controller_server", "bt_navigator", "behavior_server", "collision_monitor")
-        if msg.level >= msg.ERROR and msg.name.split(".")[0].lstrip("/") in nodes:
+        names = msg.name.replace("/", ".").split(".")
+        transform_warning = msg.level >= msg.WARN and any(
+            term in msg.msg.lower() for term in ("transform", "extrapolat", "frame", "acknowledge goal request")
+        )
+        if (msg.level >= msg.ERROR or transform_warning) and any(
+            name in nodes or name.startswith("bt_navigator_") or "costmap" in name for name in names
+        ):
             self.errors.append((time.monotonic(), {"node": msg.name, "message": msg.msg}))
 
     def _twist(self, msg):
@@ -343,10 +411,29 @@ class RosAutomation:
             return
         now = time.monotonic()
         latest = self.last_twist
-        if latest is not None and now - latest[0] < 0.25 and now < self.lease and self.issue("auto") is None:
+        if (latest is not None and now - latest[0] < 0.25 and now < self.lease
+                and (self.arm_scan is None or self.arm_scan.base_allowed) and self.issue("auto") is None):
             pub.publish(latest[1])
         else:
             pub.publish(Twist())
+
+    def _costmap(self, name, msg):
+        self.costmaps[name] = time.monotonic()
+        self.costmap_frames[name] = msg.header.frame_id
+
+    def transform_report(self):
+        from rclpy.time import Time
+        from tf2_ros import TransformException
+
+        result = {}
+        for target in sorted({"map", *self.costmap_frames.values()} - {""}):
+            key = f"{target} ← base_link"
+            try:
+                transform = self.tf.lookup_transform(target, "base_link", Time())
+                result[key] = "Available" if self._valid_stamp(transform.header, 1.5) else "Transform timestamp is stale"
+            except TransformException as exc:
+                result[key] = str(exc)
+        return result
 
     def position(self):
         if self.node is None:
@@ -396,6 +483,11 @@ class RosAutomation:
         if any(now - self.costmaps.get(name, 0) > 4
                for name in ("local_costmap", "global_costmap")):
             return "Waiting for fresh local and global costmaps."
+        local_frame = self.costmap_frames.get("local_costmap")
+        if local_frame and local_frame not in {"map", "base_link", "base_footprint"}:
+            issue = self.transform_report().get(f"{local_frame} ← base_link")
+            if issue != "Available":
+                return f"Waiting for the Nav2 local costmap transform ({local_frame} ← base_link). {issue}"
         if kind == "auto":
             if not self.map[1] or now - self.map[0] > 12:
                 return "Waiting for a fresh SLAM occupancy grid."
@@ -427,11 +519,13 @@ class RosAutomation:
 
         self.disarm()
         kind = "auto" if self.active_mode() == "auto_mapping" else "navigation"
+        if kind == "auto" and self.arm_scan is not None and not self.arm_scan.base_allowed:
+            raise RuntimeError("Return the arm to its stowed pose before driving.")
         issue = self.issue(kind)
         if issue:
             raise RuntimeError(issue)
-        if self.action_goals:
-            raise RuntimeError("A NavigateToPose goal is already active.")
+        if self.action_goals or self.controller_goals:
+            raise RuntimeError("Nav2 still has an active navigation or controller goal.")
         self._configure_inflation()
         issue = self.issue(kind)
         if issue:
@@ -455,7 +549,25 @@ class RosAutomation:
         if not handle or not handle.accepted:
             raise ActionRejected("Nav2 rejected the NavigateToPose goal.")
         return NavGoal(handle, lambda: self.odom,
-                       lambda: [entry for when, entry in list(self.errors) if when >= started][-3:])
+                       lambda: [entry for when, entry in list(self.errors) if when >= started][-10:],
+                       self.transform_report, self._stop_controller)
+
+    def _stop_controller(self):
+        """Stop a controller action left active after the navigator aborted."""
+        if not self.controller_cancel.service_is_ready():
+            if self.controller_goals:
+                raise RuntimeError("Nav2 controller cancellation service is unavailable.")
+            return
+        try:
+            # Zero UUID and timestamp cancel all FollowPath actions in the owned stack.
+            wait_for(self.controller_cancel.call_async(self.controller_cancel_request()), 1.5)
+            deadline = time.monotonic() + 1.5
+            while self.controller_goals and time.monotonic() < deadline:
+                time.sleep(0.025)
+        except TimeoutError as exc:
+            raise RuntimeError("Nav2 controller cancellation was unconfirmed.") from exc
+        if self.controller_goals:
+            raise RuntimeError("Nav2 still reports an active controller goal.")
 
     def confirm_idle(self):
         pending = self.pending_acceptance
@@ -468,6 +580,8 @@ class RosAutomation:
                 goal.cancel()
         if self.action_goals:
             raise RuntimeError("Nav2 still reports an active goal.")
+        if self.controller_goals:
+            self._stop_controller()
         confirm_stationary(lambda: self.odom)
 
     def frontier(self, attempts, deadline, interrupt):

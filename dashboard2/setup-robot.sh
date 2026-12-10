@@ -4,7 +4,8 @@ set -eo pipefail
 usage() {
   cat <<'HELP'
 Usage: bash setup-robot.sh [--face-presence] [--face-id]
-                           [--object-model PATH] [--weapon-bundle DIRECTORY]
+                           [--object-model PATH] [--extra-object-model PATH]
+                           [--general-models] [--weapon-bundle DIRECTORY] [--audio]
 
 Run on Stretch 4 with Ubuntu 24.04, ROS 2 Jazzy, and the installed Stretch
 ROS workspace. With no options, install the base dashboard and keep any
@@ -13,8 +14,11 @@ when updating that configuration. See README.md for the model files.
 
 --face-presence         Install OpenCV for basic face detections
 --face-id               Install Face ID models and enable calibrated stereo
+--general-models        Download the official YOLO11n and YOLO11s COCO models
 --object-model PATH     Use a trusted local Ultralytics .onnx or .pt model
+--extra-object-model PATH  Alternate with a second trusted model at higher resolution
 --weapon-bundle DIR     Use your local RoboticsFall2026 v5.2 review bundle
+--audio                 Install the soundboard and speech playback tools
 HELP
 }
 
@@ -22,16 +26,23 @@ fail() { printf 'Dashboard 2 setup: %s\n' "$*" >&2; exit 1; }
 
 face_presence=0
 face_id=0
+general_models=0
+audio=0
 object_model=
+extra_model=
 weapon_bundle=
 while (( $# )); do
   case "$1" in
     --face-presence) face_presence=1 ;;
     --face-id) face_id=1 ;;
-    --object-model|--weapon-bundle)
+    --general-models) general_models=1 ;;
+    --audio) audio=1 ;;
+    --object-model|--extra-object-model|--weapon-bundle)
       [[ $# -ge 2 && -n "$2" && "$2" != -* ]] || fail "$1 requires a path."
       if [[ "$1" == --object-model ]]; then
         object_model=$(realpath -- "$2") || fail "Cannot resolve object model path."
+      elif [[ "$1" == --extra-object-model ]]; then
+        extra_model=$(realpath -- "$2") || fail "Cannot resolve extra object model path."
       else
         weapon_bundle=$(realpath -- "$2") || fail "Cannot resolve detector bundle directory."
       fi
@@ -64,10 +75,15 @@ ros2 pkg prefix stretch_nav2 >/dev/null 2>&1 ||
 /usr/bin/python3 -c 'import rclpy' ||
   fail "System Python cannot import ROS Jazzy rclpy. Check the installed ROS environment."
 
-if [[ -n "$object_model" ]]; then
-  [[ -s "$object_model" && ( "$object_model" == *.onnx || "$object_model" == *.pt ) ]] ||
-    fail "Provide an existing .onnx or .pt object model."
+if (( general_models )) && [[ -n "$object_model" || -n "$extra_model" ]]; then
+  fail "Choose --general-models or supply your own object weights."
 fi
+for model in "$object_model" "$extra_model"; do
+  if [[ -n "$model" ]]; then
+    [[ -s "$model" && ( "$model" == *.onnx || "$model" == *.pt ) ]] ||
+      fail "Provide an existing .onnx or .pt object model."
+  fi
+done
 if [[ -n "$weapon_bundle" ]]; then
   /usr/bin/python3 - "$nav_package/stretch4_nav_webapp/weapon_detection.py" "$weapon_bundle" <<'PY' ||
 import json
@@ -84,13 +100,15 @@ for name in review["MODELS"]:
 PY
     fail "Copy the four verified v5.2 detector bundle files listed in README.md."
 fi
-for path in "$object_model" "$weapon_bundle"; do
+for path in "$object_model" "$extra_model" "$weapon_bundle"; do
   [[ "$path" != *$'\n'* && "$path" != *$'\r'* ]] ||
     fail "Model paths must fit on one line."
 done
 
 apt_packages=()
-for package in git curl python3-venv; do
+utilities=(git curl python3-venv)
+if (( audio )); then utilities+=(ffmpeg espeak-ng); fi
+for package in "${utilities[@]}"; do
   if ! dpkg-query -W -f='${db:Status-Status}\n' "$package" 2>/dev/null | grep -qx installed; then
     apt_packages+=("$package")
   fi
@@ -101,7 +119,7 @@ for package in "${ros_packages[@]}"; do
     apt_packages+=("ros-jazzy-${package//_/-}")
   fi
 done
-if (( face_presence || face_id )) || [[ -n "$object_model" || -n "$weapon_bundle" ]]; then
+if (( face_presence || face_id || general_models )) || [[ -n "$object_model" || -n "$extra_model" || -n "$weapon_bundle" ]]; then
   if ! dpkg-query -W -f='${db:Status-Status}\n' libgl1 2>/dev/null | grep -qx installed; then
     apt_packages+=(libgl1)
   fi
@@ -115,6 +133,32 @@ for package in "${ros_packages[@]}"; do
   ros2 pkg prefix "$package" >/dev/null 2>&1 ||
     fail "ROS package $package is unavailable. Check the Jazzy installation."
 done
+
+model_dir="$HOME/stretch-vision-models"
+fetch_model() {
+  local url="$1" target="$2" sha="$3"
+  if printf '%s  %s\n' "$sha" "$target" | sha256sum --check --status; then
+    return
+  fi
+  local downloaded
+  downloaded=$(mktemp "$target.part.XXXXXX")
+  if ! curl --fail --location --retry 3 --output "$downloaded" "$url" ||
+     ! printf '%s  %s\n' "$sha" "$downloaded" | sha256sum --check --status; then
+    rm -f -- "$downloaded"
+    fail "Download or checksum failed for $url."
+  fi
+  mv -- "$downloaded" "$target"
+}
+if (( general_models )); then
+  mkdir -p -- "$model_dir"
+  release=https://github.com/ultralytics/assets/releases/download/v8.3.0
+  fetch_model "$release/yolo11n.pt" "$model_dir/yolo11n.pt" \
+    0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1
+  fetch_model "$release/yolo11s.pt" "$model_dir/yolo11s.pt" \
+    85a76fe86dd8afe384648546b56a7a78580c7cb7b404fc595f97969322d502d5
+  object_model="$model_dir/yolo11n.pt"
+  extra_model="$model_dir/yolo11s.pt"
+fi
 
 if ! command -v npm >/dev/null || [[ "$(node --version 2>/dev/null)" != v22.* ]]; then
   export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
@@ -155,13 +199,14 @@ if ! check_navigation >/dev/null 2>&1; then
   check_navigation
 fi
 
-if (( face_presence || face_id )) || [[ -n "$object_model" || -n "$weapon_bundle" ]]; then
-  requirements=('opencv-python>=4.8,<5')
-  if [[ -n "$object_model" || -n "$weapon_bundle" ]]; then
+if (( face_presence || face_id )) || [[ -n "$object_model" || -n "$extra_model" || -n "$weapon_bundle" ]]; then
+  # Keep the distro’s Jazzy and SciPy extensions compatible with NumPy 1.x.
+  requirements=('numpy>=1.26,<2' 'opencv-python>=4.8,<4.12')
+  if [[ -n "$object_model" || -n "$extra_model" || -n "$weapon_bundle" ]]; then
     "$python" -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 torchvision==0.24.1
     requirements+=(ultralytics==8.4.177)
   fi
-  if [[ "$object_model" == *.onnx ]]; then
+  if [[ "$object_model" == *.onnx || "$extra_model" == *.onnx ]]; then
     requirements+=(onnx onnxruntime)
   fi
   if [[ -n "$weapon_bundle" ]]; then
@@ -173,36 +218,28 @@ if (( face_presence || face_id )) || [[ -n "$object_model" || -n "$weapon_bundle
   trap 'rm -f -- "$opt_config"' EXIT
   if (( face_id )); then
     "$python" -c 'import cv2; assert hasattr(cv2, "FaceDetectorYN") and hasattr(cv2, "FaceRecognizerSF")'
-    model_dir="$HOME/stretch-vision-models"
     mkdir -p -- "$model_dir"
     zoo=https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models
-    fetch_model() {
-      local source="$1" target="$2" sha="$3"
-      if printf '%s  %s\n' "$sha" "$target" | sha256sum --check --status; then
-        return
-      fi
-      local downloaded
-      downloaded=$(mktemp "$target.part.XXXXXX")
-      if ! curl --fail --location --retry 3 --output "$downloaded" "$zoo/$source" ||
-         ! printf '%s  %s\n' "$sha" "$downloaded" | sha256sum --check --status; then
-        rm -f -- "$downloaded"
-        fail "Download or checksum failed for $source."
-      fi
-      mv -- "$downloaded" "$target"
-    }
-    fetch_model face_detection_yunet/face_detection_yunet_2023mar.onnx "$model_dir/yunet.onnx" \
+    fetch_model "$zoo/face_detection_yunet/face_detection_yunet_2023mar.onnx" "$model_dir/yunet.onnx" \
       8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
-    fetch_model face_recognition_sface/face_recognition_sface_2021dec.onnx "$model_dir/sface.onnx" \
+    fetch_model "$zoo/face_recognition_sface/face_recognition_sface_2021dec.onnx" "$model_dir/sface.onnx" \
       0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79
     printf 'STRETCH_FACE_YUNET=%s\nSTRETCH_FACE_SFACE=%s\nSTRETCH_HEAD_STEREO=1\n' \
       "$model_dir/yunet.onnx" "$model_dir/sface.onnx" >> "$opt_config"
   fi
   if [[ -n "$object_model" ]]; then
     "$python" -c 'import ultralytics'
-    if [[ "$object_model" == *.onnx ]]; then
+    if [[ "$object_model" == *.onnx || "$extra_model" == *.onnx ]]; then
       "$python" -c 'import onnxruntime'
     fi
     printf 'STRETCH_DETECTOR_WEIGHTS=%s\n' "$object_model" >> "$opt_config"
+  fi
+  if [[ -n "$extra_model" ]]; then
+    "$python" -c 'import ultralytics'
+    if [[ "$extra_model" == *.onnx && "$object_model" != *.onnx ]]; then
+      "$python" -c 'import onnxruntime'
+    fi
+    printf 'STRETCH_DETECTOR_EXTRA_WEIGHTS=%s\n' "$extra_model" >> "$opt_config"
   fi
   if [[ -n "$weapon_bundle" ]]; then
     "$python" -c 'import open_clip; import timm; import ultralytics'

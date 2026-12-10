@@ -34,11 +34,28 @@ function readPhoto(file) {
   });
 }
 
-export function FaceEnrollment({ available }) {
+export function FaceEnrollment({ available, cameras = {} }) {
   const [open, setOpen] = useState(false);
   const [identities, loadError, reload] = useIdentities(open);
   const [status, setStatus] = useState('');
   const [pending, setPending] = useState(false);
+  const [source, setSource] = useState('');
+  const [captured, setCaptured] = useState('');
+
+  async function capture() {
+    if (!source) return;
+    setPending(true);
+    setCaptured('');
+    try {
+      const result = await api('/api/perception/enrollment-frame/' + encodeURIComponent(source));
+      setCaptured(result.photo_base64);
+      setStatus('Frame captured. Review the image before enrolling.');
+    } catch (failure) {
+      setStatus(failure.message);
+    } finally {
+      setPending(false);
+    }
+  }
 
   async function enroll(event) {
     event.preventDefault();
@@ -48,9 +65,10 @@ export function FaceEnrollment({ available }) {
     setPending(true);
     setStatus('');
     try {
-      if (!photo.size || photo.size > MAX_PHOTO) throw new Error('Choose a JPEG or PNG photo up to 4 MiB.');
-      await post(PATH, { name: values.get('name'), photo_base64: await readPhoto(photo), consent: values.has('consent') });
+      if (!captured && (!photo.size || photo.size > MAX_PHOTO)) throw new Error('Capture a frame or choose a JPEG or PNG up to 4 MiB.');
+      await post(PATH, { name: values.get('name'), photo_base64: captured || await readPhoto(photo), consent: values.has('consent') });
       form.reset();
+      setCaptured('');
       reload();
       setStatus('Face enrolled.');
     } catch (failure) {
@@ -72,13 +90,24 @@ export function FaceEnrollment({ available }) {
   }
 
   return (
-    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details onToggle={(event) => { setOpen(event.currentTarget.open); if (!event.currentTarget.open) setCaptured(''); }}>
       <summary>Face enrollment</summary>
       {!available && <p className="cp-hint">Configure the local YuNet and SFace models to enroll a face.</p>}
       <form onSubmit={enroll}>
         <fieldset disabled={!available || pending}>
           <label className="field">Name or label <input name="name" required maxLength={64} /></label>
-          <label className="field">Enrollment photo <input name="photo" type="file" accept="image/jpeg,image/png" required /></label>
+
+          <label className="field">Enrollment photo
+            <input name="photo" type="file" accept="image/jpeg,image/png" onChange={() => setCaptured('')} />
+          </label>
+          <label className="field">Camera for capture
+            <select value={source} onChange={(event) => { setSource(event.target.value); setCaptured(''); }}>
+              <option value="">Choose an active camera</option>
+              {Object.entries(cameras).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+            </select>
+          </label>
+          <button type="button" className="btn" disabled={!source} onClick={capture}>Capture a frame</button>
+          {captured && <img src={`data:image/jpeg;base64,${captured}`} alt="Enrollment frame preview" width="240" />}
           <label className="field"><input type="checkbox" name="consent" required /> This person agreed to enroll their face.</label>
           <button className="btn" type="submit">Enroll face</button>
         </fieldset>

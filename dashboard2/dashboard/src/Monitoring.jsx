@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Ellipsis, Mic, OctagonAlert } from "lucide-react";
+import { OctagonAlert } from "lucide-react";
+import Soundboard from "./Soundboard";
+import LocalAssistant from "./LocalAssistant";
+import OperatorConsole from "./OperatorConsole";
 import Manual from "./Manual";
 import MonitoringMap from "./MonitoringMap";
 import CameraPanel from "./vendor/nav/components/CameraPanel";
@@ -93,7 +96,8 @@ export default function Monitoring({
     (item) => item.kind === "weapon" || ["barred", "review"].includes(item.room_access),
   );
   const liveMap = liveNav || (!!supervisor && navEnabled && mode === "teleoperate");
-  const stopped = supervisor?.stopped === true || link?.stopped === true || readiness?.runstop_engaged === true;
+  const physicalStop = usingPeer ? link?.stopped : readiness?.runstop_engaged;
+  const stopped = physicalStop === true || supervisor?.stopped === true;
   const canDrive = usingPeer && mode === "teleoperate" && !stopRequested && !pending &&
     (!managed || phase === "ready") && !stopped;
   const { data: goals, connected: goalsConnected } = useRosTopic(
@@ -183,7 +187,8 @@ export default function Monitoring({
     }
   }
 
-  const enable = managed ? phase === "waiting" && stopped : stopped && (!liveNav || ![1, 2, 3].includes(goal));
+  const enable = managed ? phase === "waiting" && supervisor?.stopped === true
+    : (stopped || stopRequested) && (!liveNav || ![1, 2, 3].includes(goal));
   const showNavigation = navigation && (!managed || mode === "patrol" || supervisor?.target === "patrol");
 
   return (
@@ -229,10 +234,14 @@ export default function Monitoring({
               disabled={!(managed || navEnabled || link)}>
               <OctagonAlert aria-hidden="true" />Emergency Stop
             </button>
-            <button type="button" disabled><Mic aria-hidden="true" />Talk</button>
-            <button type="button" disabled><Ellipsis aria-hidden="true" />Other</button>
+            <Soundboard />
           </div>
-          {stopRequested && !stopped && <p className="monitor-detail" role="alert">{stopError || "Stop requested · awaiting robot confirmation"}</p>}
+          <LocalAssistant />
+          {(navEnabled || demo) && <OperatorConsole mapName={saved} />}
+          {physicalStop != null && <p className="monitor-detail">{demo ? "Simulated" : "Physical"} Runstop {physicalStop ? "engaged" : "released"}</p>}
+          {stopRequested && !stopped && <p className="monitor-detail" role="alert">{stopError ||
+            (physicalStop === false ? "Physical Runstop released. Enable controls to resume."
+              : "Stop requested · awaiting robot confirmation")}</p>}
           {enable && <button className="secondary monitor-enable" type="button" onClick={enableControls}
             disabled={!!pending || switching || (usingPeer && !demo && link?.lease !== true)}>Enable controls</button>}
         </section>

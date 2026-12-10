@@ -23,6 +23,8 @@ def action_result(response):
     state = {4: "reached", 5: "cancelled", 6: "aborted"}.get(status, "unavailable")
     code = getattr(result, "error_code", None)
     message = getattr(result, "error_msg", None)
+    if not message and state == "aborted" and code == 102:
+        message = "Nav2 aborted: the controller could not transform the path (TF error)."
     if not message:
         message = {
             "reached": "Goal reached.",
@@ -48,6 +50,8 @@ class Automation:
         self.worker = None
         self.closed = threading.Event()
         self.interrupt_auto = threading.Event()
+        self.patrol_map = None
+        self.patrol_recording = False
 
     def run_worker(self):
         if self.worker is None:
@@ -66,7 +70,12 @@ class Automation:
     def status(self):
         with self.lock:
             data = deepcopy(self.job)
+            if data.get("maintain_map") and self.patrol_map is not None:
+                data["map_update"] = dict(self.patrol_map.status)
             if data["kind"] == "auto":
+                scan = getattr(self.robot, "arm_scan", None)
+                if scan is not None:
+                    data["arm_scan"] = scan.status()
                 now = self.clock()
                 data["remaining_seconds"] = max(0, math.ceil(
                     self.job.get("deadline", now) - now if data["state"] == "exploring"
@@ -92,7 +101,7 @@ class Automation:
             goal = self.job.get("goal") or {}
             return deepcopy(goal if goal.get("id") == goal_id else self.history.get(goal_id))
 
-    def start_navigation(self, kind, map_name, stops):
+    def start_navigation(self, kind, map_name, stops, maintain_map=True):
         with self.lock:
             self.require_idle()
             self.robot.acknowledge_runstop()
@@ -113,6 +122,9 @@ class Automation:
             except Exception as exc:
                 self._finish("failed", str(exc))
                 raise
+            if kind == "route" and maintain_map and self.patrol_map is not None:
+                self.patrol_recording = self.patrol_map.start(map_name)
+                self.job["maintain_map"] = self.patrol_recording
             self.run_worker()
             return self.status()
 
@@ -159,6 +171,15 @@ class Automation:
 
     def _cancel(self, reason):
         self.robot.disarm()
+        scan = getattr(self.robot, "arm_scan", None) if self.job["kind"] == "auto" else None
+        if scan is not None:
+            try:
+                scan.stop()
+            except RuntimeError:
+                log.exception("Arm scan stop unconfirmed")
+                self.robot.emergency_stop()
+                self.job.update(state="stop_unconfirmed", reason="Arm stop unconfirmed. Runstop requested.")
+                return False
         if self.goal is None:
             if self.job["state"] != "stop_unconfirmed":
                 return True
@@ -177,8 +198,15 @@ class Automation:
         self._record({**result, "stop_reason": reason})
         return True
 
+    def _end_patrol(self, completed=False):
+        if self.patrol_recording:
+            self.patrol_map.finish(completed)
+            self.patrol_recording = False
+
     def _finish(self, state, reason):
-        if self._cancel(reason):
+        stopped = self._cancel(reason)
+        self._end_patrol(stopped and state == "completed")
+        if stopped:
             self.job.update(state=state, reason=reason)
 
     def cancel(self):
@@ -242,6 +270,9 @@ class Automation:
             else:
                 self.job.pop("save_error", None)
                 self.job["state"] = "saved"
+                scan = getattr(self.robot, "arm_scan", None)
+                if scan is not None:
+                    self.job["arm_scan"] = scan.status()
                 self.stop_stack()
             return self.status()
 
@@ -286,6 +317,7 @@ class Automation:
                         handle = self.goal
                         self._record({**result, "stop_confirmed": False})
                         self.goal = handle
+                        self._end_patrol()
                         self.job.update(state="stop_unconfirmed", reason="Odometry did not confirm stop. Runstop requested.")
                         return
                     result["stop_confirmed"] = True
@@ -321,14 +353,33 @@ class Automation:
             if self.goal is not None:
                 self._monitor_goal(now)
             elif kind == "auto":
-                self._explore()
+                if not self._scan_arm():
+                    self._explore()
             else:
                 try:
                     self._submit(self.job["stops"][self.job["index"]])
                 except MotionUnconfirmed as exc:
+                    self._end_patrol()
                     self.job.update(state="stop_unconfirmed", reason=str(exc))
                 except (ActionRejected, RuntimeError) as exc:
                     self._finish("failed", str(exc))
+
+    def _scan_arm(self):
+        scan = getattr(self.robot, "arm_scan", None)
+        if scan is None:
+            return False
+        self.robot.disarm()
+        try:
+            return scan.step(self.robot.position())
+        except MotionUnconfirmed as exc:
+            self._freeze()
+            self.robot.emergency_stop()
+            self.job.update(state="stop_unconfirmed", reason=str(exc) + " Runstop requested.")
+        except (OSError, RuntimeError) as exc:
+            self._freeze()
+            if self._cancel(str(exc)):
+                self.job.update(state="paused", reason=str(exc), pause_until=self.clock())
+        return True
 
     def _monitor_goal(self, now):
         pose = self.robot.position()

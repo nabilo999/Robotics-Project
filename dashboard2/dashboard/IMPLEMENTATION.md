@@ -66,7 +66,21 @@ npm run build
 
 With a sourced Jazzy stack and no robot on the selected ROS domains, run the navigation simulations with `ROS_DOMAIN_ID=189 python dashboard/tests/jazzy_loopback.py` and `ROS_DOMAIN_ID=193 python dashboard/tests/auto_mapping_loopback.py`. Each script uses the installed Nav2 package and terminates its own launch at the end. Check the camera subscriptions with `ROS_DOMAIN_ID=194 python dashboard/tests/perception_loopback.py`.
 
-### Set goal regression
+### Physical feedback follow-up
+
+The hardware report recorded action status 6, FollowPath TF error 102, and an odometry-confirmed stop. Dashboard 2 now checks the advertised local costmap frame and includes transform diagnostics in that result. One later Jazzy simulation also showed a navigator abort with FollowPath still moving. Cancellation now covers the owned controller action before verifying stopped odometry. The subsequent isolated Jazzy run passed straight and turning goals, dynamic replanning, cancel and stopped-odometry checks, the blocked destination, the waypoint route, and controller-free Auto Map.
+
+The browser tests use synthetic camera and alert observations. A ROS Jazzy fixture verified attribution and expiry on the five camera topics, plus a JPEG capture for enrollment. The two downloaded YOLO11 models independently found the bus and four people in Ultralytics' sample image in a CPU-only Docker run. The dashboard assistant generated a reply through a real CPU-only Ollama container using Qwen 2.5 0.5B. The live fisheye cameras, Stretch speaker, and hardware TF failure still need a test on the physical robot.
+
+### Patrol occupancy and arm scanning
+
+The patrol mapper aligns timestamped LaserScan returns with the saved map and checks live map geometry before collecting evidence. It keeps a separate change history and replaces the PGM atomically when structure-adjacent returns repeat across two completed patrols. Conflicting clear rays invalidate a candidate. Previously added cells can be removed with repeated clear observations. Original occupied cells are preserved.
+
+Optional Auto Map wrist scanning gates base velocity while the trajectory runs. It verifies a retracted, stationary arm and current clearance, then uses the ROS joint trajectory action for small wrist and lift moves. It confirms the requested poses with joint telemetry before taking images and restores the session's initial position before restarting base motion. Pause cancels the arm action and checks fresh stopped joint telemetry.
+
+Docker Jazzy fixtures exercise timestamped LiDAR and TF, a moving cart, a cancelled patrol, and the saved Dashboard 1 map from `main`. The Auto Map test uses live Nav2, a simulated arm action server and wrist images, and verifies pause, restore, base motion interlock, and saved JPEGs. Physical tests on Stretch are pending.
+
+## Set goal regression
 
 The simulation turned while translation was disabled. Nav2's controller logged `Failed to make progress`. In the latest run, the application cancelled goal `16949607feaf47f28b9d9ab2a949c04c` after 18 seconds without positional progress. The outer action returned status 5 and error code 0, and the same goal record retained the controller messages. The odometry check confirmed zero motion within the configured tolerances. A physical trial is needed to identify the cause of the team's original symptom.
 

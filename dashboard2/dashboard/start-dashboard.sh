@@ -64,13 +64,15 @@ trap 'exit 143' TERM
 if [[ -r .robot-vision.env ]]; then
   while IFS='=' read -r key value; do
     case "$key" in
-      STRETCH_FACE_YUNET|STRETCH_FACE_SFACE|STRETCH_HEAD_STEREO|STRETCH_DETECTOR_WEIGHTS|STRETCH_WEAPON_BUNDLE)
+      STRETCH_FACE_YUNET|STRETCH_FACE_SFACE|STRETCH_HEAD_STEREO|STRETCH_DETECTOR_WEIGHTS|STRETCH_DETECTOR_EXTRA_WEIGHTS|STRETCH_WEAPON_BUNDLE)
         [[ -v "$key" ]] || export "$key=$value"
         ;;
     esac
   done < .robot-vision.env
 fi
 
+export OMP_NUM_THREADS="${OMP_NUM_THREADS:-2}"
+export MKL_NUM_THREADS="${MKL_NUM_THREADS:-2}"
 export VITE_LOCAL_STRETCH=1
 if [[ -n "$teleop_unit" ]]; then
   "$robot_python" monitoring_robot.py --host 127.0.0.1 --port 8081 --rosbridge-port 9092 --teleop-unit "$teleop_unit" &

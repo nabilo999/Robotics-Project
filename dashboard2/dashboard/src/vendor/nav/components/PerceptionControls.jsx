@@ -99,8 +99,13 @@ export default function PerceptionControls({ result, onResult, show, onShow, onE
       {result && <p className="cp-hint">
         {result.object_model_configured ? 'Person and object model configured.' : 'Set STRETCH_DETECTOR_WEIGHTS to enable person and object detection.'}
       </p>}
+      {result?.workers && Object.entries(result.workers).map(([worker, message]) => (
+        <p className="cp-hint" key={worker}>{worker} · {message}
+          {result.inference_ms?.[worker] != null && ` · ${result.inference_ms[worker]} ms`}</p>
+      ))}
       {!result?.weapon_bundle_configured && <p className="cp-hint">Set up the supplied detector bundle to enable weapon alerts.</p>}
-      <FaceEnrollment available={result?.face_models_configured === true} />
+      <FaceEnrollment available={result?.face_models_configured === true}
+        cameras={Object.fromEntries((result?.sources || []).map((id) => [id, CAMERAS[id] || id]))} />
       <DetectionList observations={visible} />
     </details>
   );

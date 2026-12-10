@@ -65,6 +65,7 @@ def parser():
     start.add_argument("--bounds", type=float, nargs=4, required=True, metavar=("XMIN", "YMIN", "XMAX", "YMAX"))
     start.add_argument("--keepout", type=float, nargs=4, action="append", default=[],
                        metavar=("XMIN", "YMIN", "XMAX", "YMAX"))
+    start.add_argument("--arm-scan", action="store_true", help="Scan with the wrist camera at stationary Auto Map stops")
     auto.add_parser("pause").add_argument("minutes", type=float)
     for action in ("resume", "stop", "retry-save", "discard", "status", "watch"):
         auto.add_parser(action)
@@ -73,6 +74,12 @@ def parser():
     start = route.add_parser("start")
     start.add_argument("map")
     start.add_argument("ids", nargs="+", help="Ordered IDs from map locations")
+    start.add_argument("--keep-map", action="store_true", help="Omit saved LiDAR map updates for this patrol")
+    route.add_parser("drawn").add_argument("map")
+    drawn = route.add_parser("start-drawn")
+    drawn.add_argument("map")
+    drawn.add_argument("--laps", type=int, default=1)
+    drawn.add_argument("--keep-map", action="store_true", help="Omit saved LiDAR map updates for this patrol")
     for action in ("status", "watch", "cancel"):
         route.add_parser(action)
 
@@ -171,15 +178,20 @@ def dispatch(args):
     if group == "auto":
         if action == "start":
             return post("mapping/auto/start", {"name": args.name, "minutes": args.minutes,
-                                              "bounds": args.bounds, "keepouts": args.keepout})
+                                              "bounds": args.bounds, "keepouts": args.keepout,
+                                              **({"arm_scan": True} if args.arm_scan else {})})
         if action == "pause":
             return post("mapping/auto/pause", {"minutes": args.minutes})
         if action in {"status", "watch"}:
             return get("automation")
         return post("mapping/auto/" + ("stop" if action == "retry-save" else action))
     if group == "route":
+        options = {"maintain_map": False} if getattr(args, "keep_map", False) else {}
+        if action in {"drawn", "start-drawn"}:
+            path = f"maps/{quote(args.map, safe='')}/patrol"
+            return get(path) if action == "drawn" else post("navigation/patrol", {"map_name": args.map, "laps": args.laps, **options})
         if action == "start":
-            return post("navigation/route", {"map_name": args.map, "location_ids": args.ids})
+            return post("navigation/route", {"map_name": args.map, "location_ids": args.ids, **options})
         if action == "cancel":
             return post("navigation/cancel")
         return get("automation")

@@ -163,7 +163,7 @@ function makeLabel(text, { border = 'rgba(240,165,61,0.9)', color = '#ffd88a' } 
 const DOCK_COLOR = 0x2fc6b0;
 const DOCK_LABEL_STYLE = { border: 'rgba(47,198,176,0.9)', color: '#9ff0e2' };
 const MODE_COLORS = { goal: 0x3ecf8e, initial: 0x3d9cf0, location: 0xf0a53d, dock: DOCK_COLOR };
-const INTERACTIVE_MODES = ['goal', 'initial', 'location', 'dock'];
+const INTERACTIVE_MODES = ['goal', 'initial', 'location', 'dock', 'patrol'];
 
 export const dockFacingFromYaw = (yaw) => yaw - Math.PI / 2;
 export const dockYawFromFacing = (facing) => facing + Math.PI / 2;
@@ -202,6 +202,7 @@ export default function MapViewer({
   onPose,
   locations = [], // [{ id, name, x, y, yaw }] — saved goals, display only
   detections = [],
+  patrol = [],
   pendingLocation = null, // { x, y, yaw } being placed on the map
   dock = null, // { x, y, yaw } charging dock (docking_station_link in map)
   pendingDock = null, // { x, y, yaw } dock being placed, same convention
@@ -264,6 +265,7 @@ export default function MapViewer({
       robot: new THREE.Group(),
       locations: new THREE.Group(),
       detections: new THREE.Group(),
+      patrol: new THREE.Group(),
       dock: new THREE.Group(),
       markers: new THREE.Group(),
     };
@@ -690,16 +692,37 @@ export default function MapViewer({
   }, [locations]);
 
   useEffect(() => {
+    const group = stateRef.current?.layers.patrol;
+    if (!group || !patrol.length) return undefined;
+    const points = patrol.map(({ x, y }) => new THREE.Vector3(x, y, 0.20));
+    group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineBasicMaterial({ color: 0xefa931 })));
+    points.forEach((point, i) => {
+      const label = makeLabel(String(i + 1));
+      label.position.copy(point);
+      group.add(label);
+    });
+    return () => {
+      for (const child of [...group.children]) {
+        child.geometry?.dispose();
+        child.material?.map?.dispose();
+        child.material?.dispose();
+        group.remove(child);
+      }
+    };
+  }, [patrol]);
+
+  useEffect(() => {
     const group = stateRef.current?.layers.detections;
     if (!group) return;
     for (const item of detections) {
       if (!item.map_xy) continue;
       const [x, y] = item.map_xy;
       const point = new THREE.Mesh(new THREE.CircleGeometry(0.08, 16),
-        new THREE.MeshBasicMaterial({ color: item.kind === 'weapon' ? 0xf9964e : item.label === 'face presence' ? 0xb183f5 : 0x3ad6de }));
+        new THREE.MeshBasicMaterial({ color: item.kind === 'weapon' ? 0xf9964e : item.label === 'face presence' ? 0xb183f5 : item.kind === 'landmark' ? 0x71da93 : 0x3ad6de }));
       point.position.set(x, y, 0.16);
       group.add(point);
-      const label = makeLabel(item.kind === 'weapon' ? `Possible ${item.label}` : item.label === 'face presence' ? item.zone : item.label);
+      const label = makeLabel(item.kind === 'weapon' ? `Possible ${item.label}` : item.kind === 'landmark' ? `Saved ${item.label}` : item.label === 'face presence' ? item.zone : item.label);
       label.position.set(x, y + 0.20, 0.25);
       group.add(label);
     }

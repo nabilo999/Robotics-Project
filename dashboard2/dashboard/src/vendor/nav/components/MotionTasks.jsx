@@ -41,17 +41,30 @@ export function GoalResult({ goal }) {
     <p className="cp-hint" role="status">
       {goal.error_msg || goal.state}{status}{code}
       {goal.stop_reason && <> · {goal.stop_reason}</>}
-      {goal.nav2_logs?.at(-1) && <><br />{goal.nav2_logs.at(-1).node} · {goal.nav2_logs.at(-1).message}</>}
+      {goal.nav2_logs?.map((entry, index) => <span key={index}><br />{entry.node} · {entry.message}</span>)}
+      {goal.transforms && Object.entries(goal.transforms).map(([frames, result]) =>
+        <span key={frames}><br />{frames} · {result}</span>)}
       {goal.stop_confirmed && <> · Stop confirmed by odometry.</>}
       {goal.id && <><br />Goal {goal.id}</>}
     </p>
   );
 }
 
+export function PatrolMapStatus({ update }) {
+  if (!update) return null;
+  return <p role="status">Saved LiDAR map · {update.state}
+    {update.scans != null && ` · ${update.scans} scans`}
+    {update.marked != null && ` · ${update.marked} cells added, ${update.cleared} cleared, ${update.pending} awaiting another patrol`}
+    {update.detail && ` · ${update.detail}`}
+    {update.state === "saved" && " · Restart Navigation to use the saved revision."}
+  </p>;
+}
+
 export function RouteControls({ ready, locations, mapName, task, onTask, onError }) {
   const locationField = useId();
   const [stops, setStops] = useState([]);
   const [selected, setSelected] = useState('');
+  const [maintainMap, setMaintainMap] = useState(true);
   const [pending, setPending] = useState(false);
   useEffect(() => {
     setStops([]);
@@ -99,13 +112,16 @@ export function RouteControls({ ready, locations, mapName, task, onTask, onError
           </li>
         ))}
       </ol>
+      <label className="field"><input type="checkbox" checked={maintainMap} disabled={driving}
+        onChange={(event) => setMaintainMap(event.target.checked)} /> Update saved LiDAR map</label>
       <div className="cp-cmds">
         <button className="btn primary" disabled={!ready || pending || driving || !stops.length || !availableStops}
-          onClick={() => send('/api/navigation/route', { map_name: mapName, location_ids: stops })}>Start route</button>
+          onClick={() => send('/api/navigation/route', { map_name: mapName, location_ids: stops, ...(!maintainMap && { maintain_map: false }) })}>Start route</button>
         <button className="btn danger" disabled={pending || (!driving && route?.state !== 'stop_unconfirmed')}
           onClick={() => send('/api/navigation/cancel')}>Cancel route</button>
       </div>
       {active && <p role="status">Stop {route.index + 1} of {route.stops.length} · {active.name}</p>}
+      <PatrolMapStatus update={route?.map_update} />
       {route?.reason && <p role="status">{route.reason}</p>}
       {route?.results?.length > 0 && (
         <ol>{route.results.map((goal, i) => <li key={goal.id || i}>{goal.target.name}<GoalResult goal={goal} /></li>)}</ol>
@@ -121,6 +137,7 @@ export function AutoMapControls({ name, task, onTask, onError, onRefresh, onSave
   const [pause, setPause] = useState(1);
   const [bounds, setBounds] = useState('');
   const [keepouts, setKeepouts] = useState('');
+  const [armScan, setArmScan] = useState(false);
   const [pending, setPending] = useState(false);
   const active = task?.kind === 'auto' && ['starting', 'exploring', 'paused', 'saving', 'save_failed', 'stop_unconfirmed'].includes(task.state);
   const ready = robot?.readiness;
@@ -152,6 +169,7 @@ export function AutoMapControls({ name, task, onTask, onError, onRefresh, onSave
           send('start', {
             name: name.trim().replace(/[^\p{L}\p{N}_-]/gu, '_'), minutes: Number(duration),
             bounds: rectangle(bounds), keepouts: keepouts.trim() ? keepouts.trim().split('\n').map(rectangle) : [],
+            ...(armScan && { arm_scan: true }),
           });
         }}>
           <label className="field">Active mapping time (minutes)
@@ -163,6 +181,9 @@ export function AutoMapControls({ name, task, onTask, onError, onRefresh, onSave
           <label className="field">Keepout rectangles (one xmin, ymin, xmax, ymax per line)
             <textarea value={keepouts} onChange={(event) => setKeepouts(event.target.value)} />
           </label>
+          <label className="field"><input type="checkbox" checked={armScan}
+            onChange={(event) => setArmScan(event.target.checked)} /> Scan with the wrist camera at stops</label>
+          {armScan && <p>Stretch keeps the arm retracted, stops the base, and moves the lift and wrist to capture images.</p>}
           {(!ready?.homed || !ready?.stowed) && <p>Home and stow Stretch before starting Auto Map.</p>}
           <button type="button" className="btn" disabled={pending || ready?.homed} onClick={() => robot.home()}>Home</button>{' '}
           <button type="button" className="btn" disabled={pending || !ready?.homed || ready?.stowed} onClick={() => robot.stow()}>Stow</button>{' '}
@@ -173,6 +194,8 @@ export function AutoMapControls({ name, task, onTask, onError, onRefresh, onSave
         <p role="status">{task.map_name} · {task.state.replaceAll('_', ' ')}{active && ` · ${task.remaining_seconds}s remaining`}</p>
         {task.state === 'paused' && <p>{task.pause_remaining_seconds > 0 ? `Pause ends in ${task.pause_remaining_seconds}s` : 'Ready for explicit Resume.'}</p>}
         {task.reason && <p>{task.reason}</p>}
+        {task.arm_scan && <p role="status">Arm scan · {task.arm_scan.state} · {task.arm_scan.images} frames captured</p>}
+        {task.saved_map?.arm_scan_error && <p role="alert">{task.saved_map.arm_scan_error}</p>}
         {task.save_error && <p role="alert">{task.save_error}</p>}
         {active && <GoalResult goal={task.goal} />}
       </>}

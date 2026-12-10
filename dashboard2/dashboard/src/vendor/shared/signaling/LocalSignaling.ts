@@ -7,7 +7,7 @@ import {
     setOperatorVoiceSvc,
 } from "shared/operatorVoiceSession";
 import { BaseSignaling, SignalingProps } from "./Signaling";
-import {manualOrigin} from '../../../connection';
+import { localStretch, manualOrigin } from '../../../connection';
 import io, { Socket } from "socket.io-client";
 
 const RECLAIM_LIMIT = 5;
@@ -21,7 +21,11 @@ export class LocalSignaling extends BaseSignaling {
 
     constructor(props: SignalingProps) {
         super(props);
-        this.socket = io(manualOrigin(), {transports: ["websocket"], reconnection: false});
+        // Same trusted loopback HTTPS relay used by the main dashboard’s managed Teleoperation.
+        const origin = localStretch && manualOrigin() === "https://localhost:8443"
+            ? window.location.origin
+            : manualOrigin();
+        this.socket = io(origin, {transports: ["websocket"], reconnection: false});
         this.socket.on("connect", () => {
             console.log("Connected to local socket");
             if (this.role === "robot") {

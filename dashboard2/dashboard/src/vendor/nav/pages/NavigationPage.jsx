@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useRosTopic } from '../hooks/useRosTopic';
 import { useUrdfRobot } from '../hooks/useUrdfRobot';
 import PreflightScreen from '../components/PreflightScreen';
-import { GoalResult, RouteControls, useAutomation } from '../components/MotionTasks';
+import { GoalResult, PatrolMapStatus, RouteControls, useAutomation } from '../components/MotionTasks';
 import ClearanceControls from '../components/ClearanceControls';
 import PerceptionControls, { usePerception } from '../components/PerceptionControls';
 import MapViewer, { dockYawFromFacing } from '../components/MapViewer';
@@ -28,6 +28,7 @@ const TOOL_HINT = {
   location: 'Placing a location — click-drag on the map.',
   dock: 'Placing the dock — click-drag on the map.',
   goal: 'The map is armed for Set goal.',
+  patrol: 'Click or drag each waypoint in order. Save the route before starting it.',
   view: 'Pan: left-drag to move the map, scroll to zoom. Neither of these moves the robot.',
 };
 
@@ -106,6 +107,12 @@ export default function NavigationPage({
   const [clickMode, setClickMode] = useState('view');
   const [goalPose, setGoalPose] = useState(null);
   const [locations, setLocations] = useState([]);
+  const [patrol, setPatrol] = useState([]);
+  const [landmarks, setLandmarks] = useState([]);
+  const [patrolDirty, setPatrolDirty] = useState(false);
+  const [patrolPending, setPatrolPending] = useState(false);
+  const [patrolLaps, setPatrolLaps] = useState(1);
+  const [maintainMap, setMaintainMap] = useState(true);
   const [filtersNote, setFiltersNote] = useState('');
   const [notice, setNotice] = useState('');
   const [urdfXml, setUrdfXml] = useState('');
@@ -161,6 +168,40 @@ export default function NavigationPage({
 
   const live = navActive;
   const [perception, setPerception] = usePerception(live);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setPatrol([]);
+    setLandmarks([]);
+    setPatrolDirty(false);
+    if (!mapName || !live) return undefined;
+    const path = `/api/maps/${encodeURIComponent(mapName)}`;
+    api(path + '/patrol', { signal: controller.signal })
+      .then(({ waypoints }) => { if (!controller.signal.aborted && Array.isArray(waypoints)) setPatrol(waypoints); }).catch(() => {});
+    const update = () => api(path + '/landmarks', { signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted && Array.isArray(result.landmarks)) setLandmarks(result.landmarks); }).catch(() => {});
+    update();
+    const timer = setInterval(update, 3000);
+    return () => { clearInterval(timer); controller.abort(); };
+  }, [live, mapName]);
+
+  async function patrolAction(action) {
+    const path = `/api/maps/${encodeURIComponent(mapName)}/patrol`;
+    setPatrolPending(true);
+    try {
+      if (action === 'save') {
+        await api(path, { method: 'PUT', body: JSON.stringify({ waypoints: patrol }) });
+        setPatrolDirty(false);
+        setClickMode('view');
+      } else {
+        await api('/api/navigation/patrol', { method: 'POST', body: JSON.stringify({ map_name: mapName, laps: patrolLaps, ...(!maintainMap && { maintain_map: false }) }) });
+      }
+    } catch (error) {
+      onError?.(error.message);
+    } finally {
+      setPatrolPending(false);
+    }
+  }
   const [showDetections, setShowDetections] = useState(true);
 
   // Every OccupancyGrid here is subscribed with CBOR. As JSON, a map of any
@@ -632,6 +673,12 @@ export default function NavigationPage({
   };
 
   const onPose = async (pose) => {
+    if (pose.mode === 'patrol') {
+      if (patrolPending || patrol.length >= 50) return;
+      setPatrol((current) => [...current, { x: pose.x, y: pose.y, yaw: pose.yaw }].slice(0, 50));
+      setPatrolDirty(true);
+      return;
+    }
     if (pose.mode === 'goal') {
       await sendGoal(pose);
       setClickMode('view'); // return to pan so the map is draggable again
@@ -1056,6 +1103,34 @@ export default function NavigationPage({
             </p>
           </section>
 
+          <details className="cp-sect">
+            <summary className="cp-sect__title">Draw patrol</summary>
+            <p>{patrol.length} waypoints · {patrolDirty ? 'Unsaved changes' : 'Saved route'}</p>
+            <label className="field">Laps
+              <input type="number" min="1" max="10" step="1" value={patrolLaps}
+                onChange={(event) => setPatrolLaps(Number(event.target.value))} />
+            </label>
+            <label className="field"><input type="checkbox" checked={maintainMap}
+              onChange={(event) => setMaintainMap(event.target.checked)} /> Update saved LiDAR map</label>
+            <PatrolMapStatus update={automation?.map_name === mapName ? automation.map_update : null} />
+            {patrol.length * patrolLaps > 50 && <p>Choose fewer laps to stay within 50 total waypoints.</p>}
+            <div className="cp-cmds">
+              <button type="button" className="btn" aria-pressed={clickMode === 'patrol'}
+                disabled={patrolPending} onClick={() => setClickMode(clickMode === 'patrol' ? 'view' : 'patrol')}>
+                {clickMode === 'patrol' ? 'Finish drawing' : 'Draw waypoints'}
+              </button>
+              <button type="button" className="btn" disabled={!patrol.length || patrolPending}
+                onClick={() => { setPatrol((old) => old.slice(0, -1)); setPatrolDirty(true); }}>Undo waypoint</button>
+              <button type="button" className="btn" disabled={!patrolDirty || patrolPending}
+                onClick={() => patrolAction('save')}>Save drawn patrol</button>
+              <button type="button" className="btn primary" disabled={!motionReady || patrolPending || patrolDirty || !patrol.length ||
+                  !Number.isInteger(patrolLaps) || patrolLaps < 1 || patrolLaps > 10 || patrol.length * patrolLaps > 50}
+                onClick={() => patrolAction('start')}>Start drawn patrol</button>
+              <button type="button" className="btn danger" disabled={!automation?.goal || !['driving', 'stop_unconfirmed'].includes(automation.state)}
+                onClick={() => api('/api/navigation/cancel', { method: 'POST', body: '{}' }).catch((error) => onError?.(error.message))}>Cancel motion</button>
+            </div>
+            {clickMode === 'patrol' && <p>{TOOL_HINT.patrol}</p>}
+          </details>
           <RouteControls ready={motionReady} locations={locations} mapName={mapName}
             task={automation} onTask={setAutomation} onError={onError} />
           <ClearanceControls />
@@ -1389,7 +1464,9 @@ export default function NavigationPage({
       </aside>
       <div className="viewer-wrap">
         <MapViewer
-          detections={showDetections ? perception?.observations : undefined}
+          patrol={patrol}
+          detections={showDetections ? [...landmarks.map((item) => ({ ...item, kind: 'landmark', map_xy: [item.x, item.y] })),
+            ...(perception?.observations || [])] : undefined}
           grid={mapMsg}
           globalCostmap={globalCostmap}
           localCostmap={localCostmap}

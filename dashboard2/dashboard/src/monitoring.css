@@ -103,6 +103,14 @@
 .monitor-peer-camera { border-radius: 10px; overflow: hidden; }
 .monitor-camera-controls { display: flex; gap: 6px; margin-bottom: 6px; }
 .monitor-camera-controls:empty { display: none; }
+.advanced-drive { display: grid; gap: .4rem; margin: .6rem 0; }
+.advanced-joint { display: grid; grid-template-columns: 1fr 2.25rem 2.25rem; gap: .35rem; align-items: center; }
+.advanced-drive button { touch-action: none; }
+.operator-console pre { max-height: 16rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.monitor-assistant, .operator-console { margin: .7rem 0; }
+.monitor-assistant textarea { min-height: 4rem; }
+.soundboard-clips { display: flex; flex-wrap: wrap; gap: .5rem; }
+.soundboard-dialog form { margin-top: .75rem; }
 .monitor-camera-controls .camera-picker { width: auto; margin-right: 0; }
 .monitor-drive .pad { grid-template-columns: repeat(3, minmax(44px, 60px)); gap: 8px; }
 .monitor-drive .pad button {

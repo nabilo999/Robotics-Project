@@ -36,41 +36,69 @@ function RosCamera({ rosbridgeUrl, camera, grid, observations }) {
   const staleTimer = useRef(null);
   const raw = camera.message_type === 'sensor_msgs/Image';
   const { data: frame, error } = useRosTopic(rosbridgeUrl, camera.topic, camera.message_type || 'sensor_msgs/CompressedImage', {
-    serverThrottleMs: raw ? 600 : grid ? 650 : 200,
-    compression: raw ? 'cbor' : 'none',
+    serverThrottleMs: raw ? 200 : grid ? 125 : 65,
+    compression: 'cbor',
     maxResubscribes: 30,
   });
 
-  useEffect(() => () => clearTimeout(staleTimer.current), []);
+  const queue = useRef(null);
+  useEffect(() => {
+    const decoder = { latest: null, busy: false, closed: false };
+    queue.current = decoder;
+    setPainted(null);
+    return () => { decoder.closed = true; clearTimeout(staleTimer.current); };
+  }, [camera.id, camera.topic]);
 
   useEffect(() => {
-    if (!frame?.data) return undefined;
-    const canvas = canvasRef.current;
-    const markPainted = () => {
-      setPainted({ width: canvas.width, height: canvas.height, stamp: cameraFrameStamp(frame.header) });
-      clearTimeout(staleTimer.current);
-      staleTimer.current = setTimeout(() => setPainted(null), 5000);
-    };
-    if (raw) {
-      if (drawRectifiedFrame(canvas, frame)) markPainted();
-      return undefined;
+    if (!frame?.data) return;
+    const decoder = queue.current;
+    decoder.latest = frame;
+    if (decoder.busy) return;
+    decoder.busy = true;
+    async function paint() {
+      while (decoder.latest && !decoder.closed) {
+        const current = decoder.latest;
+        decoder.latest = null;
+        const canvas = canvasRef.current;
+        try {
+          if (raw) {
+            if (!drawRectifiedFrame(canvas, current)) continue;
+          } else {
+            const data = typeof current.data === 'string'
+              ? Uint8Array.from(atob(current.data), (character) => character.charCodeAt(0))
+              : new Uint8Array(current.data);
+            const mime = (current.format || '').includes('png') ? 'image/png' : 'image/jpeg';
+            const url = URL.createObjectURL(new Blob([data], { type: mime }));
+            const image = new Image();
+            try {
+              image.src = url;
+              await image.decode();
+            } finally {
+              URL.revokeObjectURL(url);
+            }
+            if (decoder.closed) break;
+            const rotation = (camera.rotate_deg || 0) * Math.PI / 180;
+            const sideways = Math.abs(camera.rotate_deg || 0) % 180 === 90;
+            const width = sideways ? image.height : image.width;
+            const height = sideways ? image.width : image.height;
+            if (canvas.width !== width) canvas.width = width;
+            if (canvas.height !== height) canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.setTransform(1, 0, 0, 1, width / 2, height / 2);
+            ctx.rotate(rotation);
+            ctx.drawImage(image, -image.width / 2, -image.height / 2);
+
+          }
+          setPainted({ width: canvas.width, height: canvas.height, stamp: cameraFrameStamp(current.header) });
+          clearTimeout(staleTimer.current);
+          staleTimer.current = setTimeout(() => setPainted(null), 2500);
+        } catch {
+          // A malformed frame must never stall the latest-frame queue.
+        }
+      }
+      decoder.busy = false;
     }
-    const image = new Image();
-    image.onload = () => {
-      const ctx = canvas?.getContext('2d');
-      if (!ctx) return;
-      const rotation = (camera.rotate_deg || 0) * Math.PI / 180;
-      const sideways = Math.abs(camera.rotate_deg || 0) % 180 === 90;
-      canvas.width = sideways ? image.height : image.width;
-      canvas.height = sideways ? image.width : image.height;
-      ctx.translate(canvas.width / 2, canvas.height / 2);
-      ctx.rotate(rotation);
-      ctx.drawImage(image, -image.width / 2, -image.height / 2);
-      markPainted();
-    };
-    const kind = (frame.format || '').includes('png') ? 'png' : 'jpeg';
-    image.src = `data:image/${kind};base64,${frame.data}`;
-    return () => { image.onload = null; };
+    paint();
   }, [frame, camera.rotate_deg, raw]);
 
   const boxes = painted && !error ? boxesForVideo(observations, camera.id, painted) : [];
@@ -153,6 +181,8 @@ export default function CameraPanel({ rosbridgeUrl, onError, observations = [] }
           onClick={() => changeCamera('stop')}>✕</button>
       </div>
       {!minimized && <>
+        {status.head_error && <p role="status">{status.head_error}</p>}
+        {status.head_fallback && !status.head_error && <p role="status">Using the right head camera in compatibility mode.</p>}
         <label className="camera-boxes-toggle">
           <input type="checkbox" checked={showBoxes} onChange={(event) => setShowBoxes(event.target.checked)} />
           Show detections on video

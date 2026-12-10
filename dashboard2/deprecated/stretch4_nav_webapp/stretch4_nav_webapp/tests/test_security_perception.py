@@ -108,6 +108,7 @@ def test_combined_perception_accepts_all_camera_sources():
 
 def test_object_model_reports_supported_classes_beyond_furniture():
     detector = CpuDetectors.__new__(CpuDetectors)
+    detector.size = 416
     detector.objects = Mock()
     prediction = SimpleNamespace(
         names={0: "person", 1: "chair", 2: "laptop"},

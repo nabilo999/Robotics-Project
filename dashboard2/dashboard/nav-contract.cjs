@@ -19,7 +19,7 @@ const {
       ["right_gripper", "Right gripper camera", "/cameras_gripper/right/image_raw/compressed"],
     ].map(([id, label, topic]) => ({ id, label, topic }));
     page.on("pageerror", (err) => errors.push(err.message));
-    let rosFeed, active = null,
+    let drawn = [], rosFeed, active = null,
       ready = false,
       serviceConnected = false,
       connectionAccepted = false,
@@ -100,6 +100,16 @@ const {
         data = task = { kind: "single", map_name: "Lab", state: "driving", goal: { id: "single-fixture", state: "accepted" } };
       if (pathname === "/api/navigation/cancel")
         data = task = { ...task, state: "cancelled" };
+      if (pathname === "/api/maps/Lab/patrol") {
+        if (req.method() === "PUT") drawn = body.waypoints;
+        data = { waypoints: drawn };
+      }
+      if (pathname === "/api/maps/Lab/landmarks") data = { landmarks: [] };
+      if (pathname === "/api/navigation/patrol") {
+        data = task = { kind: "route", map_name: body.map_name, state: "driving", index: 0,
+          goal: { id: "drawn-fixture", state: "accepted" },
+          stops: drawn.map((point, index) => ({ ...point, name: `Waypoint ${index + 1}` })) };
+      }
       if (pathname === "/api/navigation/route") {
         const failed = { id: "route-fixture", state: "aborted", status: 6, error_code: 207,
           error_msg: "No valid path", target: { name: "Test point" }, stop_confirmed: true };
@@ -134,6 +144,8 @@ const {
         if (subscribed.has(topic)) ws.send(JSON.stringify({ op: "publish", topic, msg }));
       };
       rosFeed = () => {
+        for (const { topic } of cameraStreams)
+          publish(topic, { header: { stamp: { sec: 20, nanosec: 0 } }, format: "png", data: imageData });
         publish("/joint_states", { name: [], position: [] });
         publish("/scan_filtered", {
           header: { frame_id: "base_footprint" },
@@ -268,9 +280,6 @@ const {
     rosFeed();
     await page.getByRole("button", { name: "Start route", exact: true }).click();
     await page.getByText(/No valid path.*Action status 6.*Nav2 error 207/).waitFor();
-    await page
-      .getByRole("button", { name: "Stop navigation", exact: true })
-      .click();
     const byPath = (path) => calls.find((c) => c[0] === path)?.[1];
     assert.equal(byPath("/api/mapping/save").name, "Lab");
     assert.equal(byPath("/api/modes/mapping/start").skip_readiness, false);
@@ -281,6 +290,24 @@ const {
     assert.deepEqual(byPath("/api/mapping/auto/start"), { name: "AutoLab", minutes: 3, bounds: [-1, -1, 3, 3], keepouts: [] });
     assert.deepEqual(byPath("/api/navigation/clearance"), { enabled: true, person_m: 0.75, robot_m: 0.9 });
     assert.deepEqual(byPath("/api/navigation/route"), { map_name: "Lab", location_ids: ["test-point", "test-point"] });
+    rosFeed();
+    await page.getByText("Draw patrol", { exact: true }).click();
+    await page.getByRole("button", { name: "Draw waypoints", exact: true }).click();
+    const map = page.locator(".viewer-wrap canvas").first();
+    await map.click({ position: { x: 110, y: 112 } });
+    await map.click({ position: { x: 160, y: 147 } });
+    await page.getByRole("button", { name: "Save drawn patrol", exact: true }).click();
+    await page.getByText("2 waypoints · Saved route", { exact: true }).waitFor();
+    assert.equal(drawn.length, 2);
+    await page.getByLabel("Laps", { exact: true }).fill("2");
+    rosFeed();
+    await Promise.all([
+      page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/navigation/patrol")),
+      page.getByRole("button", { name: "Start drawn patrol", exact: true }).click(),
+    ]);
+    assert.deepEqual(byPath("/api/navigation/patrol"), { map_name: "Lab", laps: 2 });
+    await page.getByRole("button", { name: "Cancel motion", exact: true }).click();
+    await page.getByRole("button", { name: "Stop navigation", exact: true }).click();
     assert.deepEqual(errors, []);
     console.log(
       "PASS: connection, manual map save, clearance, Auto Map, goal feedback, routes, and five-camera viewing against local fixtures.",

@@ -28,7 +28,7 @@ bash setup-robot.sh --face-presence
 bash setup-robot.sh --face-id
 ```
 
-To enable all detection features, put your approved general-object model at `~/stretch-vision-models/objects.onnx` (or pass its actual `.onnx` or `.pt` path). Copy your v5.2 bundle to `~/RoboticsFall2026_Model_v5.2_github` with the files below. Keep the models outside the Git checkout. If you use SSH to copy files, run `scp -r /path/to/RoboticsFall2026_Model_v5.2_github ROBOT_USER@ROBOT_HOST:~/` from the computer with the files. Use the same form with `scp` and the object model file after creating `~/stretch-vision-models` on Stretch.
+For all camera detection features, copy your v5.2 bundle to `~/RoboticsFall2026_Model_v5.2_github` with the files below. If you use SSH to copy files, run `scp -r /path/to/RoboticsFall2026_Model_v5.2_github ROBOT_USER@ROBOT_HOST:~/` from the computer with the files.
 
 ```text
 RoboticsFall2026_Model_v5.2_github/
@@ -40,12 +40,11 @@ RoboticsFall2026_Model_v5.2_github/
 ```
 
 ```bash
-bash setup-robot.sh --face-id \
-  --object-model "$HOME/stretch-vision-models/objects.onnx" \
+bash setup-robot.sh --face-id --general-models --audio \
   --weapon-bundle "$HOME/RoboticsFall2026_Model_v5.2_github"
 ```
 
-The installer downloads and verifies the two Face ID models, verifies the supplied v5.2 weights, and installs the Python runtime for the options you selected. Pass all the detection options you want to use together when changing the selection. Running `bash setup-robot.sh` with no options keeps your saved vision configuration. The launcher reads it automatically. The [YuNet license](https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/LICENSE) and [SFace license](https://github.com/opencv/opencv_zoo/blob/main/models/face_recognition_sface/LICENSE) apply to the downloaded models.
+The installer verifies the two downloaded Face ID models, official YOLO11n and YOLO11s weights, and your v5.2 weights. The two general models cover the COCO classes and alternate between a smaller input for speed and a larger input for detail. To use your own trusted models with other classes, replace `--general-models` with `--object-model /path/to/primary.onnx --extra-object-model /path/to/secondary.pt`. Face detection, general objects, and weapon review run in separate latest-frame workers. The detection panel reports each worker's processing time. [YOLO11 model documentation](https://docs.ultralytics.com/models/yolo11/). Pass all the detection options you want to use together when changing the selection. Running `bash setup-robot.sh` with no options keeps your saved vision configuration. The launcher reads it automatically. The [YuNet license](https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/LICENSE) and [SFace license](https://github.com/opencv/opencv_zoo/blob/main/models/face_recognition_sface/LICENSE) apply to the downloaded models.
 
 ### Launch on Stretch
 
@@ -89,6 +88,10 @@ bash dashboard/start-dashboard.sh
 
 Nav2 drives **Set goal**, checkpoint routes, and **Auto Map** through the Stretch ROS driver. The controller and its USB dongle can be unplugged for these modes. Save and stop Manual Mapping before switching to Navigation. If you started a separate gamepad teleoperation program, stop it in its terminal before starting an automated mode. The dashboard blocks starting its gamepad service during Navigation or Auto Map and cancels active automated movement if the gamepad teleoperation program appears.
 
+### Open maps made in Dashboard 1
+
+Both dashboards use the same saved-map format and default robot library at `$HELLO_FLEET_PATH/maps` (or `~/stretch_user/maps` if that variable is unset). In Dashboard 2, choose **Load Existing Map**. If your earlier dashboard used a separate library, copy the whole named map folder into Dashboard 2's library to keep its checkpoints, rooms, keepouts, and speed zones together. To keep an independent original in Dashboard 1, copy the map under a new folder name before enabling patrol updates on it.
+
 ## Terminal connection and manual mapping
 
 The terminal tool uses the same local API and active task as the browser. Run these examples from the Dashboard 2 folder in a second terminal. The dashboard launcher must already be running. Connecting through either interface applies to both.
@@ -126,6 +129,33 @@ python3 dashboard/stretchctl.py auto retry-save
 ```
 
 Run Home and Stow only as needed, and allow each to finish before proceeding. Pause freezes active time and requests Nav2 cancellation. When the pause ends, select **Resume** or run the terminal command to allow motion. **Stop & Save** keeps a partial map. If saving fails, the existing SLAM session stays available for **Retry save**. Use `auto discard` only to abandon an unsaved session. Ctrl+C exits the terminal status watcher. Use `auto stop` or the dashboard to stop the robot's session.
+
+### Scan with the arm during Auto Map
+
+On the Auto Map form, enable **Scan with the wrist camera at stops**, or add `--arm-scan` when starting from the terminal.
+
+```bash
+python3 dashboard/stretchctl.py auto start one-room-scan --minutes 3 --bounds -1 -1 3 3 --arm-scan
+```
+
+The base stops for each sweep. With clear LiDAR, current joint telemetry, and the arm retracted, Stretch takes wrist-camera snapshots using small wrist yaw and lift motions. It returns to the initial arm pose before Nav2 drives. **Stop & Save** stores the JPEGs in `arm-scan/` inside the saved map folder. LiDAR still builds the occupancy grid. Use the Auto Map status to see the scan and image count.
+
+## Draw a repeating patrol
+
+Open **Control → Navigation setup → Draw patrol → Draw waypoints**. Click each waypoint in order, or drag from a waypoint to set its final heading. The line shows waypoint order. Save the route, choose the lap count, and start after localization. Nav2 plans each leg using the active keepouts, speed layers, and live obstacle data. A lap limit of 10 and a total of 50 waypoint visits apply. Use **Cancel motion** or **Cancel route** to stop the run.
+
+```bash
+python3 dashboard/stretchctl.py route drawn one-room-test
+python3 dashboard/stretchctl.py route start-drawn one-room-test --laps 2
+python3 dashboard/stretchctl.py route watch
+python3 dashboard/stretchctl.py route cancel
+```
+
+### Keep the saved LiDAR map current
+
+Leave **Update saved LiDAR map** selected on a drawn or saved-location route. Use `--keep-map` with either terminal route command to opt out. Dashboard 2 takes LiDAR samples in the existing map frame during the patrol and commits changes after a successfully completed route. A structural change must be seen repeatedly from different positions on at least two completed patrol runs. Multiple laps count as one run. Contradictory readings, isolated returns in open floor, and failed or cancelled routes are excluded. The original map geometry and annotations stay aligned. Dashboard 2 keeps the original occupancy image from before the first patrol update as `map.before-patrol.pgm`.
+
+Nav2 uses the live LiDAR costmaps for immediate obstacle avoidance. After a patrol saves an occupancy revision, stop and restart Navigation to load it. Calibrated stereo landmarks continue to appear as a separate visual layer.
 
 ## Set checkpoints and run a patrol route
 
@@ -216,7 +246,7 @@ Face-presence hits inside assigned disabled rooms are suppressed. Unknown or amb
 
 ### Face ID and room access review
 
-Open the dashboard on Stretch, connect, then start Navigation on a saved map. Use **Camera detections → Face enrollment** and enroll a clear JPEG or PNG with one consenting person. Stop Navigation and open **Edit Map → Rooms**. Select the room, open **Face access**, choose **Allow selected faces** or **Bar selected faces**, select enrollments, and save. Restart Navigation, localize Stretch, select **Head stereo pair** and **Identify enrolled faces**, then start detection. Use the **Alerts** card to review barred matches or unverified access. The room and face must both be reliably assigned for an allowed or barred label. An unmatched face in a known policy room needs review.
+Open the dashboard on Stretch, connect, then start Navigation on a saved map. Use **Camera detections → Face enrollment** with one consenting person. Choose a JPEG or PNG, or select an active detection camera and click **Capture a frame**. Check the preview, enter the person's label, and confirm consent before enrolling. Stop Navigation and open **Edit Map → Rooms**. Select the room, open **Face access**, choose **Allow selected faces** or **Bar selected faces**, select enrollments, and save. Restart Navigation, localize Stretch, select **Head stereo pair** and **Identify enrolled faces**, then start detection. Use the **Alerts** card to review barred matches or unverified access. The room and face must both be reliably assigned for an allowed or barred label. An unmatched face in a known policy room needs review.
 
 ```bash
 python3 dashboard/stretchctl.py faces enroll LabMember /absolute/path/to/consenting-photo.jpg --consent
@@ -246,6 +276,29 @@ python3 dashboard/stretchctl.py detect stop
 ```
 
 The supplied weapon model reviews gun and knife candidates. Each alert names its source. A candidate must pass the crop verifier and appear in two successive, overlapping observations from that camera. The worker checks selected feeds in rotation, with more feeds and models increasing the interval between checks on each camera. The **Alerts** card shows current weapon and room policy alerts. The **Camera detections** panel lists ordinary object and person observations. Use the calibrated head stereo source for room placement. To see the alert format with sample data, open the local demo's **Control** page and click **Preview alerts**.
+
+## Field checks from the robot
+
+The hardware screenshot shows action status 6, Nav2 error 102, and an odometry-confirmed stop. Error 102 is `FollowPath.TF_ERROR` in Jazzy. Dashboard 2 reports the controller and costmap warnings, the latest transforms it can see, and the same stop result. If NavigateToPose aborts with FollowPath still active, Dashboard 2 cancels the controller action before checking odometry. See the underlying controller log to identify the missing frame or timestamp. [Nav2 Jazzy FollowPath](https://raw.githubusercontent.com/ros-navigation/navigation2/jazzy/nav2_msgs/action/FollowPath.action)
+
+```bash
+python3 dashboard/stretchctl.py goal status 22f61e5c566544cfb5481a2a3f1c0882
+grep -Ein 'transform|extrapolat|controller_server|costmap' /tmp/stretch4_nav_webapp_mode_navigation.log
+ros2 param get /local_costmap/local_costmap global_frame
+ros2 run tf2_ros tf2_echo map base_link
+ros2 run tf2_ros tf2_echo wheel_odom base_link
+```
+
+Goal status is available for recent goals in the running backend. Substitute the local costmap frame reported by the robot if it uses another name. Run these checks in a sourced Jazzy terminal. The checked navigation settings and simulation results are in [the verification notes](dashboard/IMPLEMENTATION.md).
+
+If the head views fail while the wrist cameras work, inspect the head launcher log and measure the source directly. When the standard all-head launch exits or no right-head frames arrive, the dashboard retries the right head camera alone. `STRETCH_HEAD_CAMERAS=right` uses that compatible profile directly. Restart the dashboard to change profiles. The single compressed view requests up to about 15 fps and the grid up to 8 fps per stream. Actual video rates depend on the publisher, browser, and transport.
+
+```bash
+python3 dashboard/stretchctl.py camera status
+ros2 topic list -t | grep -E 'cameras_(head|gripper)'
+ros2 topic hz /cameras_head/right/image_raw/compressed
+tail -n 80 /tmp/stretch4_nav_webapp_camera.log
+```
 
 ## Physical commissioning sequence
 
@@ -305,6 +358,26 @@ bash dashboard/start-dashboard.sh --teleop-unit stretch-monitor-teleop.service
 In **Settings → Robot · Navigation**, keep the Navigation service at **http://127.0.0.1:8081** and set **Teleoperation HTTPS address** to the trusted origin, usually **https://localhost** on Stretch. In **Control**, choose **Teleoperate → Connect operator** to check video. To check Patrol, load the actual room map, switch to **Patrol** and confirm localization under **Navigation setup**.
 
 Keep driving locked until you have commissioned both handoffs, confirmed the physical Runstop, and measured the robot's stop behavior when the link or odometry drops. The dashboard checks state and sends zero on release while connected. Safe stopping after a lost link depends on the installed driver.
+
+## Teleoperation controls, soundboard, and assistant
+
+Open **Control → Teleoperation → Control mode**. Basic arrows use forward/reverse translation and in-place yaw. **Advanced** adds lateral translation (strafing), vertical lift, telescoping arm extension and retraction, wrist yaw, pitch and roll, and gripper control. The base uses robot-relative axes. Forward is +X, left is +Y, and positive yaw turns counterclockwise. For the browser gamepad mode, pair a standard USB or Bluetooth controller with the computer running the dashboard. Hold its right trigger, use the left stick for translation, and use the right stick for yaw. With the left bumper also held, the left stick changes lift and arm extension, and the right stick changes wrist yaw and pitch. The factory gamepad plugs into Stretch and runs through its native teleoperation workflow.
+
+The managed Web Teleoperation service from `main` uses the trusted `https://localhost:8443` endpoint. If the standalone or supervisor-managed service uses port 443, use `https://localhost` instead. The driver timeout must be commissioned before enabling live dashboard motion. Clear the work area before testing arm or wrist travel.
+
+Use **Other → Soundboard** for the clips from `main`. For speaker announcements, run the installer with `--audio` and open **Local assistant and announcements**. Typing and playing an announcement works independently of the language model. To add local chat, install and start Ollama on Stretch, pull a local model, and restart the dashboard with its name.
+
+```bash
+bash setup-robot.sh --audio
+ollama pull qwen2.5:1.5b
+STRETCH_CHAT_MODEL=qwen2.5:1.5b bash dashboard/start-dashboard.sh
+```
+
+Use the usual `--teleop-unit` argument if running the motion supervisor. Ask questions by typing in the panel. You can copy the reply into the announcement field and edit it before playing it on Stretch. Camera alerts, motion, and announcements are independent. [Ollama Linux installation](https://ollama.com/download/linux) · [Qwen 2.5 1.5B model](https://ollama.com/library/qwen2.5:1.5b)
+
+### Command console
+
+Open **Control → Other Controls → Command console** and enter `help`. This panel uses the same Dashboard API as `stretchctl.py`. It accepts dashboard commands such as `robot readiness`, `goal status UUID`, `route start-drawn`, and `auto start lab-extension 3 -1 -1 3 3`. Enter surveyed exploration bounds before starting Auto Map. It can drive into reachable unknown space inside those bounds and save the resulting occupancy map. Use Advanced Teleoperation for operator-controlled arm positioning.
 
 ## Stop the stack
 
