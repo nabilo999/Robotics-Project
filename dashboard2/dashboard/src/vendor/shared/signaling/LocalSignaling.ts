@@ -17,12 +17,13 @@ export class LocalSignaling extends BaseSignaling {
     private socket: Socket;
     private role: string;
     private readonly sessionId = crypto.randomUUID();
+    private readonly managedLoopback = localStretch && manualOrigin() === "https://localhost:8443";
     private reclaimTimer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(props: SignalingProps) {
         super(props);
         // Same trusted loopback HTTPS relay used by the main dashboard’s managed Teleoperation.
-        const origin = localStretch && manualOrigin() === "https://localhost:8443"
+        const origin = this.managedLoopback
             ? window.location.origin
             : manualOrigin();
         this.socket = io(origin, {transports: ["websocket"], reconnection: false});
@@ -85,7 +86,8 @@ export class LocalSignaling extends BaseSignaling {
         return new Promise<boolean>((resolve) => {
             this.socket.emit(
                 "join_as_operator",
-                this.sessionId,
+                // The installed loopback server takes only the acknowledgement.
+                ...(this.managedLoopback ? [] : [this.sessionId]),
                 (response: {
                     success: boolean;
                     voiceSessionToken?: string;

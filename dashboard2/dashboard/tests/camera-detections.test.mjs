@@ -5,6 +5,7 @@ import { boxesForVideo, cameraFrameStamp, rotatedBox } from "../src/videoBoxGeom
 test("video boxes use only fresh observations from the displayed ROS topic", () => {
   const observation = { source: "right_head", stamp: 12.2 };
   const frame = { stamp: cameraFrameStamp({ stamp: { sec: 12, nanosec: 500_000_000 } }) };
+  assert.deepEqual(boxesForVideo(undefined, "right_head", frame), []);
   assert.deepEqual(boxesForVideo([
     observation,
     { ...observation, source: "center_head" },

@@ -284,6 +284,14 @@ class Automation:
                 self._finish("cancelled", "Navigation mode ended.")
                 self.require_idle()
 
+    def navigation_stopped(self):
+        with self.lock:
+            if not self.busy or self.job["kind"] not in {"single", "route"}:
+                return
+            self._end_patrol()
+            self.goal = None
+            self.job.update(state="cancelled", goal=None, reason="Navigation was shut down with Runstop engaged.")
+
     def discard(self):
         with self.lock:
             if self.job["kind"] != "auto" or self.job["state"] not in {"save_failed", "paused", "stop_unconfirmed"}:

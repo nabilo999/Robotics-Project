@@ -34,6 +34,10 @@ source /opt/ros/jazzy/setup.bash
 if [[ -f "${STRETCH_ROS_SETUP:-$HOME/ament_ws/install/setup.bash}" ]]; then
   source "${STRETCH_ROS_SETUP:-$HOME/ament_ws/install/setup.bash}"
 fi
+if [[ -z "${HELLO_FLEET_ID:-}" && -r /etc/hello-robot/hello-robot.conf ]]; then
+  source /etc/hello-robot/hello-robot.conf
+fi
+export HELLO_FLEET_ID HELLO_FLEET_PATH="${HELLO_FLEET_PATH:-$HOME/stretch_user}"
 ros2 pkg prefix stretch_nav2 >/dev/null || fail "Source the installed Stretch ROS workspace or set STRETCH_ROS_SETUP."
 ros2 pkg prefix rosbridge_server >/dev/null || fail "Install ros-jazzy-rosbridge-server."
 
@@ -74,6 +78,18 @@ fi
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-2}"
 export MKL_NUM_THREADS="${MKL_NUM_THREADS:-2}"
 export VITE_LOCAL_STRETCH=1
+managed_unit=stretch-monitor-teleop.service
+if [[ -z "$teleop_unit" ]] &&
+   [[ "$(systemctl --user show -p LoadState --value "$managed_unit" 2>/dev/null)" == loaded ]]; then
+  teleop_unit=$managed_unit
+fi
+if [[ "$teleop_unit" == "$managed_unit" ]] &&
+   [[ "$(systemctl --user show -p Type --value "$managed_unit" 2>/dev/null)" == notify ]]; then
+  export VITE_MANAGED_TELEOP_ORIGIN=https://localhost:8443
+  if "$robot_python" -c 'from stretch4_body.core.robot_params import RobotParams as P; params = P.get_params()[1]; raise SystemExit(not (P.are_params_valid() and all(params[f"hello-motor-omni-{i}"]["gains"]["enable_vel_watchdog"] == 1 for i in range(3))))'; then
+    export VITE_LOCAL_WHEEL_WATCHDOGS=1
+  fi
+fi
 if [[ -n "$teleop_unit" ]]; then
   "$robot_python" monitoring_robot.py --host 127.0.0.1 --port 8081 --rosbridge-port 9092 --teleop-unit "$teleop_unit" &
 else

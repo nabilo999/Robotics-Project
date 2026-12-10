@@ -4,6 +4,7 @@ import Soundboard from "./Soundboard";
 import LocalAssistant from "./LocalAssistant";
 import OperatorConsole from "./OperatorConsole";
 import Manual from "./Manual";
+import { manualOrigin } from "./connection";
 import MonitoringMap from "./MonitoringMap";
 import CameraPanel from "./vendor/nav/components/CameraPanel";
 import { DetectionList, usePerception } from "./vendor/nav/components/PerceptionControls";
@@ -52,8 +53,10 @@ export default function Monitoring({
   manualAttempt, onStatus, onConnectionError, onError, onChooseMap, navigation,
 }) {
   const [supervisor, setSupervisor] = useState(null);
+  const [supervisorOnline, setSupervisorOnline] = useState(false);
   const supervisorSeen = useRef(false);
   const supervisorEpoch = useRef(0);
+  const autoJoinOperator = useRef(false);
   const [pending, setPending] = useState("");
   const [stopRequested, setStopRequested] = useState(false);
   const [stopError, setStopError] = useState("");
@@ -74,9 +77,10 @@ export default function Monitoring({
         if (data?.version === 1) {
           supervisorSeen.current = true;
           setSupervisor(data);
+          setSupervisorOnline(true);
         }
       } catch {
-        if (!closed && epoch === supervisorEpoch.current) setSupervisor(null);
+        if (!closed && epoch === supervisorEpoch.current) setSupervisorOnline(false);
       } finally {
         if (!closed) timer = setTimeout(update, 650);
       }
@@ -89,17 +93,22 @@ export default function Monitoring({
   const mode = supervisor?.mode ?? (!managed ? (manual ? "teleoperate" : "patrol") : null);
   const phase = supervisor?.phase;
   const switching = pending === "mode" || phase === "switching";
-  const usingPeer = demo || manual || mode === "teleoperate";
+  const resetting = pending === "reset" || phase === "resetting";
+  const usingPeer = !resetting && (demo || manual || (mode === "teleoperate" && phase !== "switching"));
+  const supervisorDetail = mode === "teleoperate" && phase === "waiting" && link?.lease === true &&
+    supervisor?.detail === "Connect the operator, then enable controls."
+    ? "Operator connected. Enable controls to drive."
+    : supervisor?.detail;
   const liveNav = navEnabled && !usingPeer && active === "navigation";
   const [perception] = usePerception(liveNav);
   const alerts = demo ? (previewAlerts ? DEMO_ALERTS : []) : (perception?.observations || []).filter(
     (item) => item.kind === "weapon" || ["barred", "review"].includes(item.room_access),
   );
   const liveMap = liveNav || (!!supervisor && navEnabled && mode === "teleoperate");
-  const physicalStop = usingPeer ? link?.stopped : readiness?.runstop_engaged;
+  const physicalStop = usingPeer ? readiness?.runstop_engaged ?? link?.stopped : readiness?.runstop_engaged;
   const stopped = physicalStop === true || supervisor?.stopped === true;
   const canDrive = usingPeer && mode === "teleoperate" && !stopRequested && !pending &&
-    (!managed || phase === "ready") && !stopped;
+    (!managed || (phase === "ready" && (demo || supervisorOnline))) && !stopped;
   const { data: goals, connected: goalsConnected } = useRosTopic(
     rosURL, "/navigate_to_pose/_action/status", "action_msgs/GoalStatusArray", { enabled: liveNav },
   );
@@ -109,15 +118,18 @@ export default function Monitoring({
   const duration = usePatrolDuration(patrolling);
   const battery = link?.battery ?? readiness?.battery_soc ?? supervisor?.battery;
   let state = "Idle";
-  if (managed && !supervisor) state = "Controller unavailable";
+  if (managed && !demo && !supervisorOnline) state = "Controller unavailable";
+  else if (resetting) state = "Resetting modes";
   else if (stopError || phase === "fault" || goal === 6) state = "Stalled";
   else if (switching || goal === 3 || (stopRequested && !stopped)) state = "Pausing";
+  else if (phase === "idle") state = "Idle";
   else if (stopped || phase === "waiting" || stopRequested) state = "Paused";
   else if (patrolling) state = "Patrolling";
   else if (mode === "teleoperate" && link) state = "Teleoperating";
   else if (mode === "patrol" && active === "navigation") state = "Patrol ready";
 
   async function requestMode(target) {
+    autoJoinOperator.current = target === "teleoperate";
     controls.current?.stop();
     setPending("mode");
     setStopError("");
@@ -130,8 +142,8 @@ export default function Monitoring({
       supervisorEpoch.current++;
       if (next?.version === 1) setSupervisor(next);
     } catch (error) {
+      autoJoinOperator.current = false;
       supervisorEpoch.current++;
-      setSupervisor(null);
       onError(error.message);
     } finally {
       setPending("");
@@ -141,7 +153,8 @@ export default function Monitoring({
   async function emergencyStop() {
     setStopRequested(true);
     setStopError("");
-    controls.current?.setRunstop(true);
+    if (managed || navEnabled) controls.current?.stop();
+    else controls.current?.setRunstop(true);
     supervisorEpoch.current++;
     try {
       if (managed) {
@@ -160,6 +173,26 @@ export default function Monitoring({
       }
     } catch (error) {
       setStopError(error.message.startsWith("Stop unconfirmed") ? error.message : "Stop unconfirmed. Use Stretch’s physical Runstop.");
+    }
+  }
+
+  async function resetModes() {
+    autoJoinOperator.current = false;
+    controls.current?.stop();
+    setPending("reset");
+    setStopError("");
+    supervisorEpoch.current++;
+    try {
+      const response = await api("/api/monitoring/reset", {
+        method: "POST", body: "{}", signal: AbortSignal.timeout(5000),
+      });
+      supervisorEpoch.current++;
+      setSupervisor(response);
+      setStopRequested(false);
+    } catch (error) {
+      onError(error.message);
+    } finally {
+      setPending("");
     }
   }
 
@@ -199,7 +232,7 @@ export default function Monitoring({
           <div className="monitor-mode" role="group" aria-label="Drive mode">
             {[["teleoperate", "Teleoperate"], ["patrol", "Patrol"]].map(([value, label]) => (
               <button key={value} type="button" aria-pressed={mode === value}
-                disabled={!supervisor || switching || !!pending || (mode === value && phase !== "fault") || active === "mapping"}
+                disabled={!supervisorOnline || switching || resetting || !!pending || (mode === value && phase !== "fault") || active === "mapping"}
                 onClick={() => requestMode(value)}>{label}</button>
             ))}
           </div>
@@ -210,13 +243,17 @@ export default function Monitoring({
             <div><dt>Current Destination</dt><dd>—</dd></div>
             <div><dt>Patrol Duration</dt><dd>{duration}</dd></div>
           </dl>
-          {(pending === "mode" || supervisor?.detail) && (
-            <p className="monitor-detail" role="status">{supervisor?.detail || "Waiting for the robot to stop…"}</p>
+          {(pending === "mode" || supervisorDetail) && (
+            <p className="monitor-detail" role="status">{supervisorDetail || "Waiting for the robot to stop…"}</p>
           )}
           {!supervisor && !demo && <p className="monitor-detail">Mode switching requires the robot supervisor.</p>}
         </section>
-        <Manual key={manualAttempt} ref={controls} enabled={usingPeer} canDrive={canDrive}
-          initialJoined={manualAttempt > 0} onStatus={onStatus} onConnectionError={onConnectionError}
+        <Manual key={`${mode}:${manualAttempt}`} ref={controls} enabled={usingPeer} canDrive={canDrive}
+          supervisorLeaseAvailable={!demo && managed ? supervisor?.driver_lease_available : null}
+          supervisorReadiness={!demo && managed ? readiness ?? {} : null}
+          managedCameraUrl={!demo && managed && manualOrigin() === "https://localhost:8443" ? rosURL : null}
+          initialJoined={manualAttempt > 0 || (!demo && managed && mode === "teleoperate" && autoJoinOperator.current)}
+          onStatus={onStatus} onConnectionError={onConnectionError}
           onMap={setPeerMap} onPose={setPeerPose}
           sampleDetections={demo && previewAlerts ? DEMO_BOXES : null}
           camera={!usingPeer && navEnabled ? (
@@ -225,7 +262,7 @@ export default function Monitoring({
             </div>
           ) : undefined}
         />
-        <MonitoringMap saved={saved} rosURL={rosURL} live={liveMap}
+        <MonitoringMap key={`${mode}:${saved}`} saved={saved} rosURL={rosURL} live={liveMap}
           peerMap={link ? peerMap : null} peerPose={link ? peerPose : null} />
         <section className="monitor-card monitor-other">
           <h2>Other Controls</h2>
@@ -234,6 +271,8 @@ export default function Monitoring({
               disabled={!(managed || navEnabled || link)}>
               <OctagonAlert aria-hidden="true" />Emergency Stop
             </button>
+            {supervisor && <button type="button" onClick={resetModes}
+              disabled={resetting || active === "mapping" || active === "auto_mapping"}>Reset modes</button>}
             <Soundboard />
           </div>
           <LocalAssistant />
@@ -243,7 +282,7 @@ export default function Monitoring({
             (physicalStop === false ? "Physical Runstop released. Enable controls to resume."
               : "Stop requested · awaiting robot confirmation")}</p>}
           {enable && <button className="secondary monitor-enable" type="button" onClick={enableControls}
-            disabled={!!pending || switching || (usingPeer && !demo && link?.lease !== true)}>Enable controls</button>}
+            disabled={!!pending || switching || (managed && !demo && !supervisorOnline) || (usingPeer && !demo && link?.lease !== true)}>Enable controls</button>}
         </section>
         <section className="monitor-card monitor-alerts">
           <h2>Alerts</h2>

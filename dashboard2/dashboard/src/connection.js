@@ -1,17 +1,23 @@
 export const localStretch = import.meta.env.VITE_LOCAL_STRETCH === "1";
+const managedManual = import.meta.env.VITE_MANAGED_TELEOP_ORIGIN;
 const defaults = {
   mode: localStretch ? "nav" : "demo",
   nav: localStretch ? "http://127.0.0.1:8081" : "http://stretch.local:8081",
-  manual: localStretch ? "https://localhost" : "https://stretch.local",
+  manual: localStretch ? managedManual || "https://localhost" : "https://stretch.local",
 };
 export function settings() {
   try {
-    return {
+    const config = {
       ...defaults,
       ...JSON.parse(
         localStorage.getItem("stretch.dashboard.connection") || "{}",
       ),
     };
+    if (localStretch && managedManual && config.mode === "nav" && config.nav === defaults.nav &&
+        ["https://localhost", "https://localhost/"].includes(config.manual)) {
+      config.manual = managedManual;
+    }
+    return config;
   } catch {
     return defaults;
   }

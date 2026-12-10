@@ -9,9 +9,15 @@ import {
 } from "lucide-react";
 import { RemoteRobot } from "shared/remoterobot";
 import { WebRTCConnection } from "shared/webrtcconnections";
-import { CameraPicker, CameraTiles } from "./CameraViews";
+import { CameraPicker, CameraTiles, useCameraView } from "./CameraViews";
 import CameraDetections from "./CameraDetections.jsx";
-import { session } from "./connection";
+import { TeleoperationCameraGrid } from "./vendor/nav/components/CameraPanel";
+import { localStretch, manualOrigin, session } from "./connection";
+
+const baseDriveConfigured = session.mode === "demo" ||
+  import.meta.env.VITE_VERIFIED_BASE_TIMEOUT === "1" ||
+  (localStretch && manualOrigin() === "https://localhost:8443" &&
+    import.meta.env.VITE_LOCAL_WHEEL_WATCHDOGS === "1");
 
 const directions = [
   [ArrowUp, "Forward", 0.1, 0],
@@ -45,6 +51,9 @@ function PeerVideo({ stream, label, observations, compact }) {
 export default forwardRef(function Manual({
   enabled,
   canDrive,
+  supervisorLeaseAvailable,
+  supervisorReadiness,
+  managedCameraUrl,
   camera,
   sampleDetections,
   initialJoined = false,
@@ -57,14 +66,17 @@ export default forwardRef(function Manual({
     [state, setState] = useState("Disconnected"),
     [ready, setReady] = useState(false);
   const [streams, setStreams] = useState({});
-  const [view, selectView] = useState("overhead");
-  const [headAngle, setHeadAngle] = useState("right");
+  const [view, selectView] = useCameraView("teleoperate", "overhead");
+  const [headAngle, setHeadAngle] = useCameraView("head-angle", "right");
   const [controlMode, setControlMode] = useState("basic");
   const [gamepadOnline, setGamepadOnline] = useState(false);
   const held = useRef(null),
     robot = useRef(null),
     permitted = useRef(false),
-    driveEnabled = useRef(canDrive);
+    driveEnabled = useRef(canDrive),
+    driverLease = useRef(supervisorLeaseAvailable),
+    robotReadiness = useRef(supervisorReadiness),
+    requestedHeadAngle = useRef(headAngle);
   function stop() {
     clearInterval(held.current?.timer);
     held.current?.action.stop();
@@ -88,6 +100,14 @@ export default forwardRef(function Manual({
       stop();
     }
   }, [canDrive]);
+  useLayoutEffect(() => {
+    driverLease.current = supervisorLeaseAvailable;
+    if (supervisorLeaseAvailable === false) {
+      permitted.current = false;
+      stop();
+    }
+  }, [supervisorLeaseAvailable]);
+  useLayoutEffect(() => { robotReadiness.current = supervisorReadiness; }, [supervisorReadiness]);
   useEffect(() => {
     if (!joined || !enabled) return;
     let closed = false,
@@ -108,17 +128,19 @@ export default forwardRef(function Manual({
       if (closed) return;
       const live =
         peer.isLinkUp() && performance.now() - last < 2500 && last > 0;
+      const leaseAvailable = driverLease.current ?? lease;
+      const readiness = robotReadiness.current;
+      const actualStop = readiness ? readiness.runstop_engaged : stopped;
       permitted.current =
         driveEnabled.current &&
-        (session.mode === "demo" ||
-          import.meta.env.VITE_VERIFIED_BASE_TIMEOUT === "1") &&
+        baseDriveConfigured &&
         live &&
-        homed &&
-        stopped === false &&
-        lease;
+        (readiness ? readiness.homed === true : homed) &&
+        actualStop === false &&
+        leaseAvailable;
       if (!permitted.current) stop();
       setReady(permitted.current);
-      onStatus(live ? { battery, ready: permitted.current, stopped, lease } : null);
+      onStatus(live ? { battery, ready: permitted.current, stopped: actualStop, lease: leaseAvailable } : null);
       if (live)
         setState(session.mode === "demo" ? "Simulated feed" : "Live camera");
       else if (last) setState("Connection lost");
@@ -167,6 +189,9 @@ export default forwardRef(function Manual({
       onMessageChannelOpen: () => {
         peer.sendData({ type: "getRunStop" });
         peer.sendData({ type: "getOccupancyGrid" });
+        if (session.mode !== "demo" && requestedHeadAngle.current !== "right") {
+          remote.setCameraPerspective(requestedHeadAngle.current);
+        }
       },
     });
     function reportFailure(message, guidance) {
@@ -210,7 +235,6 @@ export default forwardRef(function Manual({
       peer.dispose();
       robot.current = null;
       setStreams({});
-      setHeadAngle("right");
       setReady(false);
       setState("Disconnected");
       onStatus(null);
@@ -306,21 +330,22 @@ export default forwardRef(function Manual({
     };
   }, [controlMode, ready]);
 
-  const cameraOptions = peerCameras.filter(({ id }) => streams[id]);
-  const selectedCamera = view === "all" || streams[view] ? view : cameraOptions[0]?.id;
-  const peerVideoVisible = enabled && cameraOptions.length > 0 && state !== "Connection lost";
+  const selectedCamera = view === "all" || peerCameras.some(({ id }) => id === view) ? view : "overhead";
+  const peerVideoVisible = enabled && Object.values(streams).some(Boolean) && state !== "Connection lost";
   return (
     <>
       <section className="monitor-card monitor-camera">
         <h2>Live Camera</h2>
-        {camera || (peerVideoVisible ? (
+        {camera || ((peerVideoVisible || (enabled && joined && managedCameraUrl && selectedCamera === "all")) ? (
           <div className="monitor-peer-camera">
             <div className="monitor-camera-controls">
-              <CameraPicker cameras={cameraOptions} selected={selectedCamera} onSelect={selectView} />
-              {session.mode !== "demo" && streams.overhead && selectedCamera !== "gripper" && (
+              <CameraPicker cameras={peerCameras} selected={selectedCamera} onSelect={selectView} />
+              {session.mode !== "demo" && streams.overhead && selectedCamera !== "gripper" &&
+                !(managedCameraUrl && selectedCamera === "all") && (
                 <select className="camera-picker" aria-label="Head camera angle" value={headAngle}
                   onChange={(event) => {
                     const angle = event.target.value;
+                    requestedHeadAngle.current = angle;
                     robot.current?.setCameraPerspective(angle);
                     setHeadAngle(angle);
                   }}>
@@ -330,9 +355,11 @@ export default forwardRef(function Manual({
                 </select>
               )}
             </div>
-            <CameraTiles cameras={cameraOptions} selected={selectedCamera}
+            {managedCameraUrl && selectedCamera === "all" ? <TeleoperationCameraGrid rosbridgeUrl={managedCameraUrl} />
+              : <CameraTiles cameras={peerCameras} selected={selectedCamera}
               renderCamera={({ id, label }, compact) =>
-                <PeerVideo stream={streams[id]} label={label} observations={sampleDetections?.[id]} compact={compact} />} />
+                streams[id] ? <PeerVideo stream={streams[id]} label={label} observations={sampleDetections?.[id]} compact={compact} />
+                  : <div className="camera-tile__view"><p>Waiting for video…</p></div>} />}
           </div>
         ) : (
           <div className="camera monitor-feed">
@@ -350,8 +377,7 @@ export default forwardRef(function Manual({
             <option value="gamepad">Gamepad connected to this browser</option>
           </select>
         </label>
-        {enabled && session.mode !== "demo" &&
-          import.meta.env.VITE_VERIFIED_BASE_TIMEOUT !== "1" && (
+        {enabled && !baseDriveConfigured && (
             <p>
               Live driving awaits the robot-side command timeout check. Camera
               and status are available.

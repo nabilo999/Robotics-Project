@@ -1,10 +1,19 @@
 // Adapted for the Stretch 4 Security Robot dashboard. See licenses/ and README.md.
 import { apiOrigin } from '../../connection';
 export async function api(path, options = {}) {
-  const res = await fetch(apiOrigin() + path, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  });
+  const origin = apiOrigin();
+  let res;
+  try {
+    res = await fetch(origin + path, {
+      ...options,
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    });
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(`Could not reach the Dashboard service at ${origin || window.location.origin} for ${path}.`, { cause: error });
+    }
+    throw error;
+  }
   const text = await res.text();
   let data = null;
   try {

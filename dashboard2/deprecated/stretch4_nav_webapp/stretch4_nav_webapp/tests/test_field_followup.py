@@ -83,4 +83,9 @@ def test_failed_head_launcher_retries_right_and_keeps_gripper_streams(tmp_path, 
     assert retried.wait(timeout=2)
     state = client.get("/api/camera/status").json()
     assert state["running"] and state["head_fallback"]
-    assert {item["id"] for item in state["streams"]} == {"right_head", "left_gripper", "right_gripper"}
+    assert {item["id"] for item in state["streams"] if item.get("available", True)} == {
+        "right_head", "left_gripper", "right_gripper",
+    }
+    assert {item["id"] for item in state["streams"] if item.get("available") is False} == {
+        "left_head", "center_head",
+    }

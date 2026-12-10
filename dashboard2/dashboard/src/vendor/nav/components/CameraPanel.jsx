@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Video } from 'lucide-react';
-import { CameraPicker, CameraTiles } from '../../../CameraViews';
+import { CameraPicker, CameraTiles, useCameraView } from '../../../CameraViews';
 import CameraDetections from '../../../CameraDetections.jsx';
 import { boxesForVideo, cameraFrameStamp } from '../../../videoBoxGeometry.mjs';
 import { api } from '../api';
@@ -112,11 +112,28 @@ function RosCamera({ rosbridgeUrl, camera, grid, observations }) {
   );
 }
 
+export function TeleoperationCameraGrid({ rosbridgeUrl }) {
+  const [status, setStatus] = useState(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    api('/api/camera/status', { signal: controller.signal }).then(setStatus, () => {
+      if (!controller.signal.aborted) setError(true);
+    });
+    return () => controller.abort();
+  }, []);
+  if (!status) return <p role="status">{error ? 'Camera list unavailable.' : 'Loading cameras…'}</p>;
+
+  // The managed Web Teleoperation service owns these devices and already publishes the raw feeds.
+  return <CameraTiles cameras={status.streams || []} selected="all"
+    renderCamera={(camera) => <RosCamera rosbridgeUrl={rosbridgeUrl} camera={camera} grid />} />;
+}
+
 export default function CameraPanel({ rosbridgeUrl, onError, observations = [] }) {
   const [status, setStatus] = useState(null);
   const [pending, setPending] = useState(null);
   const [minimized, setMinimized] = useState(false);
-  const [selected, select] = useState('right_head');
+  const [selected, select] = useCameraView('navigation', 'right_head');
   const [showBoxes, setShowBoxes] = useState(true);
 
   // The dock discovery process can borrow the head camera and later restore it.
@@ -188,8 +205,10 @@ export default function CameraPanel({ rosbridgeUrl, onError, observations = [] }
           Show detections on video
         </label>
         <CameraTiles cameras={cameras} selected={view}
-          renderCamera={(camera, grid) => <RosCamera rosbridgeUrl={rosbridgeUrl} camera={camera}
-            grid={grid} observations={showBoxes ? observations : []} />} />
+          renderCamera={(camera, grid) => camera.available === false
+            ? <div className="camera-tile__view"><p>Camera feed unavailable</p></div>
+            : <RosCamera rosbridgeUrl={rosbridgeUrl} camera={camera}
+                grid={grid} observations={showBoxes ? observations : []} />} />
       </>}
     </div>
   );

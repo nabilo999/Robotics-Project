@@ -753,10 +753,11 @@ def create_app(
                      if name == "camera" or name.startswith("camera:")}
         head = processes.get("camera")
         streams = cam["streams"]
-        if head is None and "camera:gripper" in processes:
-            streams = [item for item in streams if item["id"] in {"left_gripper", "right_gripper"}]
+        unavailable = set()
+        if (head is None and "camera:gripper" in processes) or (head and not head.running):
+            unavailable.update({"right_head", "left_head", "center_head", "head_stereo"})
         if camera_fallback:
-            streams = [item for item in streams if item["id"] not in {"left_head", "center_head", "head_stereo"}]
+            unavailable.update({"left_head", "center_head", "head_stereo"})
         return {
             "running": any(proc.running for proc in processes.values()),
             "head_fallback": camera_fallback,
@@ -766,7 +767,7 @@ def create_app(
             "topic": cam["topic"],
             "rotate_deg": cam["rotate_deg"],
             "label": cam["label"],
-            "streams": streams,
+            "streams": [{**item, "available": False} if item["id"] in unavailable else item for item in streams],
         }
 
     @app.post("/api/camera/start")

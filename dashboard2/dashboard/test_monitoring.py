@@ -1,4 +1,5 @@
 import unittest
+from threading import Event
 from time import monotonic, sleep
 
 from fastapi import HTTPException
@@ -79,6 +80,53 @@ class MonitoringTest(unittest.TestCase):
         self.wait_for(lambda: self.monitor.snapshot()["phase"] == "fault")
         self.assertNotIn(("start", "teleoperate"), self.robot.events)
         self.assertNotIn(("runstop", False), self.robot.events)
+
+    def test_switch_shuts_down_stationary_navigation_after_stale_cancellation(self):
+        self.robot.is_still = True
+
+        def stale_cancel(_source):
+            raise RuntimeError("Nav2 cancellation was not confirmed")
+
+        self.robot.cancel_motion = stale_cancel
+        with self.assertLogs("monitoring_service", "WARNING"):
+            self.monitor.switch(ModeRequest(mode="teleoperate"))
+            self.wait_for(lambda: self.monitor.snapshot()["phase"] == "waiting")
+        self.assertLess(self.robot.events.index(("stop", "patrol")),
+                        self.robot.events.index(("start", "teleoperate")))
+        self.assertTrue(self.monitor.snapshot()["stopped"])
+
+    def test_reset_overrides_in_flight_start_and_leaves_both_modes_off(self):
+        self.robot.is_still = True
+        entered, finish = Event(), Event()
+        original = self.robot.start_source
+
+        def pending_start(mode, name):
+            entered.set()
+            finish.wait(3)
+            original(mode, name)
+
+        self.robot.start_source = pending_start
+        self.monitor.switch(ModeRequest(mode="teleoperate"))
+        self.assertTrue(entered.wait(3))
+        try:
+            self.assertEqual(self.monitor.reset()["phase"], "resetting")
+            with self.assertRaises(HTTPException):
+                self.monitor.switch(ModeRequest(mode="patrol"))
+        finally:
+            finish.set()
+        self.wait_for(lambda: self.monitor.snapshot()["phase"] == "idle")
+        self.assertIsNone(self.robot.mode)
+        self.assertIsNone(self.monitor.snapshot()["mode"])
+        self.assertTrue(self.monitor.snapshot()["stopped"])
+        self.assertNotIn(("runstop", False), self.robot.events)
+
+    def test_physical_runstop_brings_back_enable_controls(self):
+        self.robot.ready = True
+        self.monitor.observe_runstop()
+        self.assertEqual(self.monitor.snapshot()["phase"], "waiting")
+        self.assertTrue(self.monitor.snapshot()["stopped"])
+        self.assertEqual(self.monitor.enable()["phase"], "ready")
+        self.assertFalse(self.monitor.snapshot()["stopped"])
 
 
 if __name__ == "__main__":

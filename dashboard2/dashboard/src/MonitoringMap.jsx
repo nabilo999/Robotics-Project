@@ -3,6 +3,7 @@ import { Map as MapIcon, Radar } from "lucide-react";
 import MapImage from "./MapImage";
 import MapViewer from "./vendor/nav/components/MapViewer";
 import { useRosTopic } from "./vendor/nav/hooks/useRosTopic";
+import { useSavedMapGrid } from "./vendor/nav/hooks/useSavedMapGrid";
 import {
   lookupPose, poseToXYYaw, robotPoseFromTf, scanPointsInMap,
   tfBufferToMessage, updateTfBuffer,
@@ -10,6 +11,7 @@ import {
 
 export default function MonitoringMap({ saved, rosURL, live, peerMap, peerPose }) {
   const tfBuffer = useRef(new Map());
+  const { grid: savedGrid } = useSavedMapGrid(saved, live);
   const [clock, setClock] = useState(Date.now);
   const { data: map, connected } = useRosTopic(rosURL, "/map", "nav_msgs/OccupancyGrid", {
     enabled: live, serverThrottleMs: 1000, compression: "cbor",
@@ -66,7 +68,8 @@ export default function MonitoringMap({ saved, rosURL, live, peerMap, peerPose }
     const scanner = freshScan && freshPose && lookupPose(transform, scan?.header?.frame_id);
     return scanner ? scanPointsInMap(scan, scanner) : null;
   }, [freshScan, freshPose, scan, transform]);
-  const grid = (live && connected ? map : null) || peerMap;
+  const grid = (live && connected && map?.data?.length && typeof map.data !== "string" ? map : null)
+    || peerMap || savedGrid;
 
   return (
     <section className="monitor-card monitor-map">

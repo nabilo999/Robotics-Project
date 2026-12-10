@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useRosTopic } from '../hooks/useRosTopic';
+import { useSavedMapGrid } from '../hooks/useSavedMapGrid';
 import { useUrdfRobot } from '../hooks/useUrdfRobot';
 import PreflightScreen from '../components/PreflightScreen';
 import { GoalResult, PatrolMapStatus, RouteControls, useAutomation } from '../components/MotionTasks';
@@ -213,6 +214,8 @@ export default function NavigationPage({
     enabled: live,
     compression: 'cbor',
   });
+  const { grid: savedGrid, failed: savedMapFailed } = useSavedMapGrid(mapName, live);
+  const mapGrid = (mapMsg?.data?.length && typeof mapMsg.data !== 'string' ? mapMsg : null) || savedGrid;
   const { data: globalCostmap } = useRosTopic(
     rosbridgeUrl,
     '/global_costmap/costmap',
@@ -685,6 +688,7 @@ export default function NavigationPage({
       return;
     }
     if (pose.mode === 'initial') {
+      if (!mapGrid) return;
       // Publish via the backend (reliable) instead of a browser rosbridge publish.
       try {
         await api('/api/navigation/initial_pose', {
@@ -1112,6 +1116,7 @@ export default function NavigationPage({
             </label>
             <label className="field"><input type="checkbox" checked={maintainMap}
               onChange={(event) => setMaintainMap(event.target.checked)} /> Update saved LiDAR map</label>
+            {maintainMap && <p className="cp-hint">A patrol collects LiDAR scans as Stretch moves. The saved map changes after two completed patrols confirm the same change from different positions.</p>}
             <PatrolMapStatus update={automation?.map_name === mapName ? automation.map_update : null} />
             {patrol.length * patrolLaps > 50 && <p>Choose fewer laps to stay within 50 total waypoints.</p>}
             <div className="cp-cmds">
@@ -1467,9 +1472,9 @@ export default function NavigationPage({
           patrol={patrol}
           detections={showDetections ? [...landmarks.map((item) => ({ ...item, kind: 'landmark', map_xy: [item.x, item.y] })),
             ...(perception?.observations || [])] : undefined}
-          grid={mapMsg}
+          grid={mapGrid}
           globalCostmap={globalCostmap}
-          localCostmap={localCostmap}
+          localCostmap={localCostmapPose ? localCostmap : null}
           keepoutMask={keepoutMask}
           speedMask={speedMask}
           localCostmapPose={localCostmapPose}
@@ -1500,7 +1505,12 @@ export default function NavigationPage({
           showDock={showDock}
           initialPoseMarker={initialPoseMarker}
         />
-        {!localized && (driverHealth === 'ok' || lidarHealth === 'ok') && !poseCardDismissed &&
+        {!mapGrid && savedMapFailed && (
+          <div className="pose-card pose-card--pill" role="status">
+            Could not load the saved map. Refresh Dashboard 2 to try again.
+          </div>
+        )}
+        {mapGrid && !localized && (driverHealth === 'ok' || lidarHealth === 'ok') && !poseCardDismissed &&
           (clickMode === 'initial' ? (
             // Armed: shrink to a pill at the top so the map stays clickable.
             <div className="pose-card pose-card--pill" role="status">

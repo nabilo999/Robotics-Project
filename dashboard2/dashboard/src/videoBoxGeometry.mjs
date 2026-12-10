@@ -4,6 +4,7 @@ export function cameraFrameStamp(header) {
 }
 
 export function boxesForVideo(observations, camera, frame) {
+  if (!Array.isArray(observations)) return [];
   return observations.filter((item) =>
     item.source === camera &&
     Number.isFinite(item.stamp) &&
