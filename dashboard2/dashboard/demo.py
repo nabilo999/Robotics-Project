@@ -2,6 +2,7 @@
 from pathlib import Path
 import uvicorn
 from fastapi.responses import JSONResponse
+from fastapi.middleware.gzip import GZipMiddleware
 from stretch4_nav_webapp.app import create_app, load_config
 from stretch4_nav_webapp.process_manager import ProcessManager
 from stretch4_nav_webapp.robot_link import RobotLink
@@ -13,6 +14,7 @@ app = create_app(config=config, maps_dir=Path(__file__).parent.resolve() / "maps
                  process_manager=processes,
                  robot_link=RobotLink(processes, config, connected=False, manage_rosbridge=False))
 register_monitoring(app, Monitoring(DemoRobot(), initial_mode="teleoperate"))
+app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=1)
 
 @app.middleware("http")
 async def offline_routes(request, call_next):

@@ -1,1 +1,10 @@
-{"regions": []}
+{
+  "regions": [
+    {
+      "id": 1,
+      "name": "RESTRICTED",
+      "color": "#e6a23c",
+      "detection_enabled": true
+    }
+  ]
+}

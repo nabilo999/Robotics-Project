@@ -33,6 +33,8 @@ const TOOLS = [
  * saving.
  */
 export default function MapLayerEditor({
+  emptyMessage,
+  onRetry,
   layerData,
   backgroundLayerData,
   // Changes whenever the page loads a fresh buffer; resets undo/shape state.
@@ -412,9 +414,10 @@ export default function MapLayerEditor({
   if (!layerData) {
     return (
       <div className="viewer-wrap viewer-wrap--empty">
-        <p className="cp-empty" style={{ maxWidth: 320 }}>
-          Pick a map above, then choose the layer you want to paint.
+        <p className="cp-empty" role="status" style={{ maxWidth: 320 }}>
+          {emptyMessage}
         </p>
+        {onRetry && <button type="button" className="btn" onClick={onRetry}>Retry</button>}
       </div>
     );
   }

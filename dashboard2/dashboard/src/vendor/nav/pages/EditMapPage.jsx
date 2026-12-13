@@ -64,6 +64,7 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
   const [mapName, setMapName] = useState(initialMapName);
   const [layer, setLayer] = useState('occupancy');
   const [layerData, setLayerData] = useState(null);
+  const [loadError, setLoadError] = useState('');
   const [backgroundLayerData, setBackgroundLayerData] = useState(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -160,6 +161,7 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
 
   const loadLayer = async () => {
     const seq = ++loadSeq.current;
+    setLoadError('');
     if (!mapName || needsSetup) {
       setLayerData(null);
       setBackgroundLayerData(null);
@@ -191,6 +193,7 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
       setDirty(false);
     } catch (err) {
       if (seq !== loadSeq.current) return;
+      setLoadError(err.message);
       onError?.(err.message);
       setLayerData(null);
       setBackgroundLayerData(null);
@@ -544,6 +547,11 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
 
       <div className="edit-page__body">
         <MapLayerEditor
+          emptyMessage={!mapName ? 'Pick a map above, then choose the layer you want to paint.'
+            : needsSetup ? 'Set up this map to edit its layers.'
+            : loadError ? `Could not load ${activeLayer.label} for ${mapName}: ${loadError}`
+            : `Loading ${activeLayer.label} for ${mapName}…`}
+          onRetry={loadError ? loadLayer : undefined}
           layerData={layerData}
           backgroundLayerData={backgroundLayerData}
           resetVersion={loadVersion}
