@@ -1225,6 +1225,8 @@ def create_app(
         pose = robot.position()
         if pose is None or math.dist(pose, world(FRONT)) > 1.25:
             raise HTTPException(409, "Localize and stage Stretch at the marked front position.")
+        if routine == "hallway" and not ctx.extras.get("nav_speed_enabled"):
+            raise HTTPException(409, "Restart navigation with the speed filter enabled for the return door.")
         stops = _auto_request(presentation_stops, maps_root, routine)
         if routine != "hallway":
             _auto_request(automation.require_idle)

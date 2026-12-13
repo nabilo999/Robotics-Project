@@ -6,7 +6,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from stretch4_nav_webapp.app import create_app, load_config
 from stretch4_nav_webapp.process_manager import ProcessManager
 from stretch4_nav_webapp.robot_link import RobotLink
-from stretch4_nav_webapp.presentation import FRONT, HALLWAY, INSPECT
+from stretch4_nav_webapp.presentation import FRONT, HALLWAY, INSPECT, TURN, REENTRY
 from monitoring_service import DemoRobot, Monitoring, register_monitoring
 
 config = load_config()
@@ -19,7 +19,9 @@ app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=1)
 
 @app.get("/api/rehearsal")
 def rehearsal():
-    return {"hallway": [FRONT, *HALLWAY], "inspection": [FRONT, INSPECT, FRONT]}
+    loop = [FRONT, *HALLWAY]
+    return {"hallway": loop, "inspection": [FRONT, INSPECT, FRONT],
+            "slow_start": loop.index(TURN), "slow_end": loop.index(REENTRY)}
 
 
 @app.middleware("http")

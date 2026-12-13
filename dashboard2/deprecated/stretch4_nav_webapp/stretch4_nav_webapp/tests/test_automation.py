@@ -293,6 +293,11 @@ def test_classroom_presentation_uses_saved_map_and_returns(controller, routine):
     maps = Path(__file__).resolve().parents[4] / "dashboard" / "maps"
     mode = "face" if routine in {"timeout", "cancel"} else routine
     stops = presentation_stops(maps, mode)
+    if mode == "hallway":
+        from stretch4_nav_webapp.presentation import DOOR, HALL, RETURN_DOOR
+        positions = [(stop["x"], stop["y"]) for stop in stops]
+        assert len(positions) == len(set(positions))
+        assert positions.index(world(DOOR)) < positions.index(world(HALL)) < positions.index(world(RETURN_DOOR))
     camera = MagicMock()
     camera.enabled.is_set.return_value = False
     auto.presentation_camera = camera

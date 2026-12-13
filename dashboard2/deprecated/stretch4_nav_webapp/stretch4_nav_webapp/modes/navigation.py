@@ -91,6 +91,7 @@ class NavigationMode(Mode):
             raise ValueError("Stop gamepad teleoperation before starting Navigation.")
         ctx.process_manager.set_active_mode(self.id, cmd, companions=companions)
         ctx.extras["nav_map_name"] = map_name
+        ctx.extras["nav_speed_enabled"] = use_speed
         return {
             "ok": True,
             "mode": self.id,

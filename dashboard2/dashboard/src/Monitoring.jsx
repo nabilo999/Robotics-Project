@@ -260,7 +260,7 @@ export default function Monitoring({
             <h3>Classroom presentation</h3>
             <details><summary>Staging and route map</summary>
               <img style={{width:"100%"}} src={new URL("./classroom-route.png", import.meta.url).href}
-                alt="Classroom plan showing the front, far doorway, hallway turnaround and restricted inspection corner." />
+                alt="Classroom plan showing the front, far exit, slow return doorway and restricted inspection corner." />
               <p>Stage Stretch at Front (30.56, 24.47 m). In Patrol, localize on big_map. Each run returns to Front.</p>
             </details>
             <div className="monitor-buttons">

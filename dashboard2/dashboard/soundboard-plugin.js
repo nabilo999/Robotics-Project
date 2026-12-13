@@ -29,22 +29,19 @@ export function soundboardPlugin(apiPort) {
       player = entry;
       return done;
     }
-    let runId, lastLineAt = 0, incidentLines = 0, patrolLine = 0;
+    let runId, lastLineAt = 0, incidentLines = 0;
     function presentationClip(sample, now) {
       if (sample.run_id !== runId) {
         runId = sample.run_id;
-        lastLineAt = incidentLines = patrolLine = 0;
+        lastLineAt = incidentLines = 0;
       }
       let clip;
       if (sample.alert && incidentLines < 2 && now - lastLineAt >= 2500) {
-        const line = sample.presentation === "face" && incidentLines === 0
-          ? "Please leave the restricted area." : incidentLines === 0
-            ? "An incident report" : "I've submitted an incident report.";
-        clip = clips.find(item => item.line.startsWith(line));
+        const category = sample.presentation === "face" && incidentLines === 0 ? "warning" : "report";
+        clip = scheduler.memory.next(clips, category);
         incidentLines++;
       } else if (!sample.alert && now - lastLineAt >= 12000) {
-        const lines = clips.filter(item => item.category === "General patrol");
-        clip = lines[patrolLine++ % lines.length];
+        clip = scheduler.memory.next(clips, "patrol", sample.events);
       }
       if (clip) lastLineAt = now;
       return clip;
@@ -123,6 +120,7 @@ export function soundboardPlugin(apiPort) {
           await previous.done;
         }
         if (closed || generation !== manualGeneration) return reply(200, {played: false});
+        if (clip) scheduler.memory.remember(name);
         const result = await play(path, false);
         if (generation === manualGeneration) quietUntil = Date.now() + policy.manualQuietMs;
         return reply(result.error ? 503 : 200, result);

@@ -2,7 +2,7 @@ export const policy = {
   frequency: { min: 10, max: 180, initial: 60 },
   distance: { min: 0, max: 20, initial: 3 },
   pollMs: 500, jitter: 0.25, probability: 0.85, eventProbability: 0.65,
-  history: 4, maxStepMeters: 1, manualQuietMs: 10000,
+  cooldownMs: 5 * 60 * 1000, maxStepMeters: 1, manualQuietMs: 10000,
   weights: { "General patrol": 12, University: 4, Rare: 0.5 },
 };
 
@@ -21,9 +21,33 @@ export function chooseClip(clips, history, events, random = Math.random) {
   }
 }
 
+export class QuipMemory {
+  constructor(history = {}) {
+    this.history = history;
+  }
+
+  remember(file, now = Date.now()) {
+    this.history[file] = now;
+  }
+
+  next(clips, category, events = [], now = Date.now()) {
+    const available = clips.filter(c => this.history[c.file] == null || now - this.history[c.file] >= policy.cooldownMs);
+    let clip;
+    if (category === "patrol") {
+      clip = chooseClip(available, [], events);
+    } else {
+      const choices = available.filter(c => c.category === "Security and incidents" &&
+        (category === "warning") === c.line.toLowerCase().includes("leave"));
+      clip = choices[Math.floor(Math.random() * choices.length)];
+    }
+    if (clip) this.remember(clip.file, now);
+    return clip;
+  }
+}
+
 export class QuipScheduler {
   settings = { enabled: false, frequency: policy.frequency.initial, distance: policy.distance.initial };
-  history = [];
+  memory = new QuipMemory();
   reset() { this.previous = null; this.travel = 0; }
   delay(now) {
     this.due = now + this.settings.frequency * 1000 * (1 + (Math.random() * 2 - 1) * policy.jitter);
@@ -45,9 +69,8 @@ export class QuipScheduler {
     if (now < this.due || this.travel < this.settings.distance) return;
     this.delay(now);
     if (Math.random() >= policy.probability) return;
-    const clip = chooseClip(clips, this.history, sample.events || []);
+    const clip = this.memory.next(clips, 'patrol', sample.events);
     if (clip) {
-      this.history = [...this.history, clip.file].slice(-policy.history);
       this.travel = 0;
     }
     return clip;

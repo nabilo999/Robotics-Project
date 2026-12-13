@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { EventEmitter, once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import clips from "../stanley-clips.json" with { type: "json" };
-import { policy, chooseClip, QuipScheduler } from "../quip-policy.js";
+import { policy, chooseClip, QuipScheduler, QuipMemory } from "../quip-policy.js";
 import { soundboardPlugin } from "../soundboard-plugin.js";
 
 test("registry covers every recording, and selection respects context and history", async () => {
@@ -19,7 +19,7 @@ test("registry covers every recording, and selection respects context and histor
     assert.ok(policy.weights[clip.category]);
     assert.ok(!history.includes(clip.file));
     history.push(clip.file);
-    if (history.length > policy.history) history.shift();
+    if (history.length > 4) history.shift();
   }
   assert.equal(chooseClip(clips, [], ["human"], () => 0).event, "human");
 });
@@ -98,4 +98,18 @@ test("one robot player, manual preemption, stopped patrol and disabled mode", as
   calls.at(-1).child.emit("close", 0);
   assert.deepEqual(await manual, {played: true});
   assert.equal(calls.length, 3);
+});
+
+test("automatic patrol and incident lines stay on cooldown across routines", () => {
+  const memory = new QuipMemory();
+  const used = new Set();
+  for (const kind of ["patrol", "patrol", "patrol", "patrol", "warning", "report", "patrol", "report", "report"]) {
+    const clip = memory.next(clips, kind, [], 1000);
+    assert.ok(clip);
+    assert.ok(!used.has(clip.file));
+    used.add(clip.file);
+  }
+  const only = clips.filter(clip => clip.file === [...used][0]);
+  assert.equal(memory.next(only, "patrol", [], 1000 + policy.cooldownMs - 1), undefined);
+  assert.equal(memory.next(only, "patrol", [], 1000 + policy.cooldownMs), only[0]);
 });

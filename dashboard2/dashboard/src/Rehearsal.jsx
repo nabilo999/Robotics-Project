@@ -1,25 +1,28 @@
 import React, { useEffect, useRef, useState } from "react";
+import { QuipMemory } from "../quip-policy";
 import clips from "../stanley-clips.json";
 import routeMap from "./classroom-route.png";
 import "./rehearsal.css";
 
 const routines = { hallway: "Hallway loop", face: "Restricted face check", prop: "Floor prop check" };
-const patrol = clips.filter(clip => clip.category === "General patrol");
-const incident = clips.find(clip => clip.line.startsWith("An incident report"));
-const warning = clips.find(clip => clip.line.startsWith("Please leave the restricted area."));
-const report = clips.find(clip => clip.line.startsWith("I've submitted an incident report."));
+const memoryKey = "dashboard3.rehearsal.quips";
+const memory = new QuipMemory(JSON.parse(sessionStorage.getItem(memoryKey) || "{}"));
 const recordings = import.meta.glob("../Stanley_quips/*.mp3", { query: "?url", import: "default", eager: true });
 
-function position(points, fraction) {
-  const lengths = points.slice(1).map(([x, y], i) => Math.hypot(x - points[i][0], y - points[i][1]));
+function position(points, fraction, slowStart, slowEnd) {
+  const lengths = points.slice(1).map(([x, y], i) => {
+    const length = Math.hypot(x - points[i][0], y - points[i][1]);
+    return i >= slowStart && i < slowEnd ? length * 4 : length;
+  });
   let remaining = fraction * lengths.reduce((total, distance) => total + distance, 0);
   for (const [i, length] of lengths.entries()) {
     if (remaining <= length) {
-      return points[i].map((value, axis) => value + (points[i + 1][axis] - value) * remaining / length);
+      const point = points[i].map((value, axis) => value + (points[i + 1][axis] - value) * remaining / length);
+      return { point, segment: i };
     }
     remaining -= length;
   }
-  return points.at(-1);
+  return { point: points.at(-1), segment: lengths.length - 1 };
 }
 
 export default function Rehearsal({ embedded = false }) {
@@ -38,8 +41,22 @@ export default function Rehearsal({ embedded = false }) {
   const hit = run && !hallway && detect && elapsed >= 7;
   const returning = elapsed >= (hallway ? 15 : depart);
   const progress = hallway ? elapsed / duration : Math.min(elapsed / 8, 0.5) + Math.max(0, elapsed - depart) / 8;
-  const [x, y] = routes ? position(hallway ? routes.hallway : routes.inspection, progress) : [747, 279];
-  const clip = hallway ? patrol[Math.floor(elapsed / 12)] : hit ? (elapsed >= 12 ? report : run.id === "face" ? warning : incident) : patrol[0];
+  const { point: [x, y], segment } = routes
+    ? position(hallway ? routes.hallway : routes.inspection, progress, routes.slow_start, routes.slow_end)
+    : { point: [747, 279], segment: 0 };
+  const [clip, setClip] = useState(null);
+  const cue = hit ? (elapsed >= 12 ? "report" : "alert") : Math.floor(elapsed / 12);
+  useEffect(() => {
+    if (!active) {
+      setClip(null);
+      return;
+    }
+    let category = "patrol";
+    if (hit) category = cue === "alert" && run.id === "face" ? "warning" : "report";
+    const next = memory.next(clips, category);
+    sessionStorage.setItem(memoryKey, JSON.stringify(memory.history));
+    setClip(next);
+  }, [active, run, cue, hit]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -80,7 +97,11 @@ export default function Rehearsal({ embedded = false }) {
 
   let status = "Ready at Front";
   if (active) {
-    if (hallway) status = returning ? "Returning through the doorway" : "Heading to the hallway turnaround";
+    if (hallway) {
+      if (segment >= routes.slow_end) status = "Returning to Front";
+      else if (segment >= routes.slow_start) status = "Slow entry through the near door";
+      else status = segment >= 5 ? "Following the hallway" : "Heading to the far exit";
+    }
     else if (returning) status = "Returning to Front";
     else if (elapsed < 4) status = "Approaching RESTRICTED";
     else status = hit ? "Reporting the incident" : "Checking the restricted area";
