@@ -7,6 +7,7 @@ import OperatorConsole from "./OperatorConsole";
 import Manual from "./Manual";
 import { manualOrigin } from "./connection";
 import { post, useAutomation } from "./vendor/nav/components/MotionTasks";
+import Rehearsal from "./Rehearsal";
 import MonitoringMap from "./MonitoringMap";
 import CameraPanel from "./vendor/nav/components/CameraPanel";
 import { DetectionList, usePerception } from "./vendor/nav/components/PerceptionControls";
@@ -243,6 +244,7 @@ export default function Monitoring({
   return (
     <>
       <h1>Monitoring</h1>
+      {demo && saved === "big_map" && <Rehearsal embedded />}
       <div className="monitor-grid">
         <section className="monitor-card monitor-status">
           <div className="monitor-mode" role="group" aria-label="Drive mode">
@@ -254,7 +256,7 @@ export default function Monitoring({
           </div>
           <h2>Patrol Status</h2>
           <QuipMode />
-          {saved === "big_map" && <section aria-label="Classroom presentation">
+          {!demo && saved === "big_map" && <section aria-label="Classroom presentation">
             <h3>Classroom presentation</h3>
             <details><summary>Staging and route map</summary>
               <img style={{width:"100%"}} src={new URL("./classroom-route.png", import.meta.url).href}

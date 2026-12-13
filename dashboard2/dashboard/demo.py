@@ -6,6 +6,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from stretch4_nav_webapp.app import create_app, load_config
 from stretch4_nav_webapp.process_manager import ProcessManager
 from stretch4_nav_webapp.robot_link import RobotLink
+from stretch4_nav_webapp.presentation import FRONT, HALLWAY, INSPECT
 from monitoring_service import DemoRobot, Monitoring, register_monitoring
 
 config = load_config()
@@ -16,11 +17,16 @@ app = create_app(config=config, maps_dir=Path(__file__).parent.resolve() / "maps
 register_monitoring(app, Monitoring(DemoRobot(), initial_mode="teleoperate"))
 app.add_middleware(GZipMiddleware, minimum_size=4096, compresslevel=1)
 
+@app.get("/api/rehearsal")
+def rehearsal():
+    return {"hallway": [FRONT, *HALLWAY], "inspection": [FRONT, INSPECT, FRONT]}
+
+
 @app.middleware("http")
 async def offline_routes(request, call_next):
     path = request.url.path
     if path.startswith(("/api/maps/", "/api/monitoring")) or path == "/api/maps" or (
-        request.method == "GET" and path in {"/api/status", "/api/health"}
+        request.method == "GET" and path in {"/api/status", "/api/health", "/api/rehearsal"}
     ):
         return await call_next(request)
     return JSONResponse({"detail": "This service is the offline map library."}, status_code=409)

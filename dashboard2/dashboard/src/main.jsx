@@ -31,6 +31,7 @@ import { saveSettings, session } from "./connection";
 import ConnectionDialog from "./ConnectionDialog";
 import DashboardDialog from "./DashboardDialog";
 import MapImage from "./MapImage";
+import Rehearsal from "./Rehearsal";
 import Monitoring from "./Monitoring";
 
 const pages = {
@@ -646,4 +647,5 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+const rehearse = new URLSearchParams(window.location.search).has("rehearse");
+createRoot(document.getElementById("root")).render(rehearse ? <Rehearsal /> : <App />);
