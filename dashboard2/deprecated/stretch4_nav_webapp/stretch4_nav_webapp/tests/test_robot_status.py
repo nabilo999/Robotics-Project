@@ -4,6 +4,7 @@
 
 import json
 import time
+from unittest.mock import Mock
 
 import pytest
 
@@ -53,8 +54,10 @@ def test_stream_lines_become_the_snapshot(monkeypatch):
         "RESULT not-json",  # must not kill the reader
         "RESULT " + json.dumps({**SAMPLE, "battery_soc": 91.0}),
     ]
-    script = "; ".join(f"echo {json.dumps(line)}" for line in lines)
-    monkeypatch.setattr(rs, "_helper_bash", lambda _cmd: script)
+    # Feed the watcher the same output on Windows and Ubuntu without launching Bash.
+    process = Mock(stdout=[line + "\n" for line in lines])
+    process.communicate.return_value = ("", "")
+    monkeypatch.setattr(rs.subprocess, "Popen", Mock(return_value=process))
 
     assert rs._watcher._run_once() is True
     r = rs.get_readiness()
