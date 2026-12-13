@@ -25,7 +25,7 @@ function position(points, fraction, slowStart, slowEnd) {
   return { point: points.at(-1), segment: lengths.length - 1 };
 }
 
-export default function Rehearsal({ embedded = false }) {
+export default function Rehearsal() {
   const [routes, setRoutes] = useState(null);
   const [error, setError] = useState("");
   const [run, setRun] = useState(null);
@@ -134,7 +134,7 @@ export default function Rehearsal({ embedded = false }) {
           {audioError && <p>Audio unavailable. Captions are active.</p>}
           {run && <button className="secondary" onClick={() => reset(null)}>{active ? "Cancel routine" : "Reset"}</button>}
         </div>
-        {!embedded && <a href="/">Open full dashboard</a>}
+        <a href="/">Open full dashboard</a>
       </div>
       <div className="rehearsal-plan">
         <img src={routeMap} alt="Blue hallway route and orange inspection route from Front" />

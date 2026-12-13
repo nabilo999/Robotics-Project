@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { OctagonAlert } from "lucide-react";
+import { OctagonAlert, Route, ScanFace, ScanSearch } from "lucide-react";
 import Soundboard from "./Soundboard";
 import QuipMode from "./QuipMode";
 import LocalAssistant from "./LocalAssistant";
@@ -7,13 +7,18 @@ import OperatorConsole from "./OperatorConsole";
 import Manual from "./Manual";
 import { manualOrigin } from "./connection";
 import { post, useAutomation } from "./vendor/nav/components/MotionTasks";
-import Rehearsal from "./Rehearsal";
 import MonitoringMap from "./MonitoringMap";
 import CameraPanel from "./vendor/nav/components/CameraPanel";
 import { DetectionList, usePerception } from "./vendor/nav/components/PerceptionControls";
 import { api } from "./vendor/nav/api";
 import { useRosTopic } from "./vendor/nav/hooks/useRosTopic";
 import "./monitoring.css";
+
+const presentationRoutines = [
+  { id: "hallway", label: "Hallway loop", Icon: Route },
+  { id: "face", label: "Restricted face check", Icon: ScanFace },
+  { id: "prop", label: "Floor prop check", Icon: ScanSearch },
+];
 
 const DEMO_ALERTS = [
   { kind: "weapon", label: "gun", source: "left_head", zone: "Zone unknown", confidence: 0.84 },
@@ -102,7 +107,7 @@ export default function Monitoring({
     supervisor?.detail === "Connect the operator, then enable controls."
     ? "Operator connected. Enable controls to drive."
     : supervisor?.detail;
-  const liveNav = navEnabled && !usingPeer && active === "navigation";
+  const liveNav = navEnabled && !usingPeer && !switching && !resetting && active === "navigation";
   const [perception] = usePerception(liveNav);
   const [task, setTask] = useAutomation(liveNav);
   const presentation = task?.presentation ? task : null;
@@ -124,6 +129,9 @@ export default function Monitoring({
   const liveMap = liveNav || (!!supervisor && navEnabled && mode === "teleoperate");
   const physicalStop = usingPeer ? readiness?.runstop_engaged ?? link?.stopped : readiness?.runstop_engaged;
   const stopped = physicalStop === true || supervisor?.stopped === true;
+  const canPresent = liveNav && saved === "big_map" && mode === "patrol" && task &&
+    (!managed || (phase === "ready" && supervisorOnline)) && !stopped && !stopRequested &&
+    !pending && !routeBusy;
   const canDrive = usingPeer && mode === "teleoperate" && !stopRequested && !pending &&
     (!managed || (phase === "ready" && (demo || supervisorOnline))) && !stopped;
   const { data: goals, connected: goalsConnected } = useRosTopic(
@@ -239,12 +247,11 @@ export default function Monitoring({
 
   const enable = managed ? phase === "waiting" && supervisor?.stopped === true
     : (stopped || stopRequested) && (!liveNav || ![1, 2, 3].includes(goal));
-  const showNavigation = navigation && (!managed || mode === "patrol" || supervisor?.target === "patrol");
+  const showNavigation = navigation && !switching && !resetting && (!managed || mode === "patrol");
 
   return (
     <>
       <h1>Monitoring</h1>
-      {demo && saved === "big_map" && <Rehearsal embedded />}
       <div className="monitor-grid">
         <section className="monitor-card monitor-status">
           <div className="monitor-mode" role="group" aria-label="Drive mode">
@@ -256,27 +263,10 @@ export default function Monitoring({
           </div>
           <h2>Patrol Status</h2>
           <QuipMode />
-          {!demo && saved === "big_map" && <section aria-label="Classroom presentation">
-            <h3>Classroom presentation</h3>
-            <details><summary>Staging and route map</summary>
-              <img style={{width:"100%"}} src={new URL("./classroom-route.png", import.meta.url).href}
-                alt="Classroom plan showing the front, far exit, slow return doorway and restricted inspection corner." />
-              <p>Stage Stretch at Front (30.56, 24.47 m). In Patrol, localize on big_map. Each run returns to Front.</p>
-            </details>
-            <div className="monitor-buttons">
-              {[["hallway","Hallway loop"],["face","Restricted face check"],["prop","Floor prop check"]].map(([id,label]) =>
-                <button key={id} type="button" disabled={!liveNav || !task || mode !== "patrol" || (managed && (phase !== "ready" || !supervisorOnline)) || stopped || !!pending || routeBusy}
-                  onClick={() => runPresentation(id)}>{label}</button>)}
-              {presentation && routeBusy && <button type="button" disabled={!!pending}
-                onClick={() => runPresentation("cancel")}>Cancel routine</button>}
-            </div>
-            {presentation && <p role="status">{presentation.state} · {presentation.reason || presentation.goal?.target?.name}
-              {presentation.inspection_result && " · " + presentation.inspection_result}</p>}
-          </section>}
           <dl className="monitor-rows">
             <div><dt>Battery</dt><dd>{battery == null ? "—" : `${Math.round(battery)}%`}</dd></div>
             <div><dt>State</dt><dd>{state}</dd></div>
-            <div><dt>Current Destination</dt><dd>—</dd></div>
+            <div><dt>Current Destination</dt><dd>{routeBusy && task?.goal?.target?.name || "—"}</dd></div>
             <div><dt>Patrol Duration</dt><dd>{duration}</dd></div>
           </dl>
           {(pending === "mode" || supervisorDetail) && (
@@ -292,7 +282,7 @@ export default function Monitoring({
           onStatus={onStatus} onConnectionError={onConnectionError}
           onMap={setPeerMap} onPose={setPeerPose}
           sampleDetections={demo && previewAlerts ? DEMO_BOXES : null}
-          camera={!usingPeer && navEnabled ? (
+          camera={!usingPeer && navEnabled && !switching && !resetting ? (
             <div className="camera monitor-feed monitor-nav-camera">
               <CameraPanel rosbridgeUrl={rosURL} onError={onError} observations={perception?.observations} />
             </div>
@@ -311,6 +301,21 @@ export default function Monitoring({
               disabled={resetting || active === "mapping" || active === "auto_mapping"}>Reset modes</button>}
             <Soundboard />
           </div>
+          <div className="monitor-buttons monitor-routines" role="group" aria-label="Presentation routines">
+            {presentationRoutines.map(({ id, label, Icon }) => (
+              <button type="button" key={id} disabled={!canPresent}
+                aria-pressed={routeBusy && presentation?.presentation === id}
+                onClick={() => runPresentation(id)}>
+                <Icon aria-hidden="true" />{label}
+              </button>
+            ))}
+          </div>
+          {presentation && <p role="status">
+            {presentation.state} · {presentation.reason || presentation.goal?.target?.name}
+            {presentation.inspection_result && " · " + presentation.inspection_result}
+          </p>}
+          {presentation && routeBusy && <button type="button" className="secondary"
+            disabled={!!pending} onClick={() => runPresentation("cancel")}>Cancel routine</button>}
           <LocalAssistant />
           {(navEnabled || demo) && <OperatorConsole mapName={saved} />}
           {physicalStop != null && <p className="monitor-detail">{demo ? "Simulated" : "Physical"} Runstop {physicalStop ? "engaged" : "released"}</p>}

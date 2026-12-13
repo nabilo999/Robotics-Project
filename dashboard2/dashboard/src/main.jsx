@@ -27,11 +27,10 @@ import ErrorBoundary from "./vendor/nav/components/ErrorBoundary";
 import RunstopButton from "./vendor/nav/components/RunstopButton";
 import { useRobotReadiness } from "./vendor/nav/hooks/useRobotReadiness";
 import { useRunstop } from "./vendor/nav/hooks/useRunstop";
-import { saveSettings, session } from "./connection";
+import { localStretch, saveSettings, session } from "./connection";
 import ConnectionDialog from "./ConnectionDialog";
 import DashboardDialog from "./DashboardDialog";
 import MapImage from "./MapImage";
-import Rehearsal from "./Rehearsal";
 import Monitoring from "./Monitoring";
 
 const pages = {
@@ -647,5 +646,18 @@ function App() {
     </>
   );
 }
-const rehearse = new URLSearchParams(window.location.search).has("rehearse");
-createRoot(document.getElementById("root")).render(rehearse ? <Rehearsal /> : <App />);
+const root = createRoot(document.getElementById("root"));
+const rehearsalRequested = new URLSearchParams(window.location.search).has("rehearse");
+if (rehearsalRequested && demo && !localStretch) {
+  window.addEventListener("storage", event => {
+    if (event.key === "stretch.dashboard.connection") window.location.replace("/");
+  });
+  import("./Rehearsal").then(({ default: Rehearsal }) => root.render(<Rehearsal />));
+} else {
+  if (rehearsalRequested) {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("rehearse");
+    window.history.replaceState(null, "", url);
+  }
+  root.render(<App />);
+}
