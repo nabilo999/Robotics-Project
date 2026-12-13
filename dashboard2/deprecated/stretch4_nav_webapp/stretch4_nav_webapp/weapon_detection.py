@@ -32,10 +32,10 @@ def verified_weights(root, name):
     return str(path)
 
 
-def verified_label(labels, similarities, threshold, margin):
+def verified_label(labels, similarities, threshold, margin, targets=TARGETS):
     ranking = sorted(zip(labels, similarities), key=lambda result: result[1], reverse=True)
     label, score = ranking[0]
-    if (label in TARGETS and math.isfinite(score) and score >= threshold
+    if (label in targets and math.isfinite(score) and score >= threshold
             and score - ranking[1][1] >= margin):
         return label
     return None
@@ -62,7 +62,7 @@ class ConfirmedWeapons:
         self.previous[camera] = stamp, candidates
         if stamp - previous_stamp > self.max_gap:
             return []
-        return [{**item, "kind": "weapon"} for item in candidates if any(
+        return [{**item, "kind": "prop" if item["label"] == "toy_gun" else "weapon"} for item in candidates if any(
             other["label"] == item["label"] and overlap(item["box"], other["box"]) >= 0.25
             for other in previous
         )]
@@ -71,7 +71,8 @@ class ConfirmedWeapons:
 class WeaponDetector:
     """The supplied YOLO11n model proposes boxes and MobileCLIP verifies crops."""
 
-    def __init__(self, root):
+    def __init__(self, root, presentation_prop=False):
+        self.presentation_prop = presentation_prop
         os.environ.setdefault("YOLO_AUTOINSTALL", "false")
         os.environ.setdefault("YOLO_OFFLINE", "true")
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -139,9 +140,11 @@ class WeaponDetector:
                 features = self.torch.nn.functional.normalize(self.image_encoder(tensor), dim=-1)
                 similarities = (features @ self.text_features.T)[0].tolist()
             # Text verification must agree with the detector's proposed class.
-            if label == verified_label(self.labels, similarities, self.threshold, self.margin):
+            accepted = {"toy_gun"} if self.presentation_prop else TARGETS
+            verified_class = verified_label(self.labels, similarities, self.threshold, self.margin, accepted)
+            if verified_class == label or (verified_class == "toy_gun" and label == "gun"):
                 verified.append({
-                    "label": label, "box": [int(x0), int(y0), int(x1), int(y1)],
+                    "label": verified_class, "box": [int(x0), int(y0), int(x1), int(y1)],
                     "confidence": float(score),
                 })
         return verified

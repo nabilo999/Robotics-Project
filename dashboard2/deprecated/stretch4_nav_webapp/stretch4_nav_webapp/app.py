@@ -34,6 +34,7 @@ from stretch4_nav_webapp.clearance import Clearance, load_clearance, save_cleara
 from stretch4_nav_webapp.exploration import validate_area, write_mask
 from stretch4_nav_webapp.face_access import FaceEncoder, FaceRegistry, MAX_PHOTO
 from stretch4_nav_webapp.perception import Perception, SOURCES
+from stretch4_nav_webapp.presentation import FRONT, world, presentation_stops
 from stretch4_nav_webapp.patrol_mapping import PatrolMap
 from stretch4_nav_webapp.map_transform import (
     explored_bounds,
@@ -413,20 +414,23 @@ def create_app(
     faces = FaceRegistry(maps_root / ".dashboard-private" / "faces.json")
     perception = Perception(maps_root, _perception_context, faces)
 
+    automation.presentation_camera = perception
+
     @app.get("/api/quip-context")
     def quip_context():
         with automation.lock:
             odometry = robot.quip_odometry
             if (not link.connected or pm.active_mode != "navigation" or pm.stopping_mode
                     or automation.job["kind"] != "route" or automation.job["state"] != "driving"
-                    or automation.goal is None or robot.runstop is not False or robot.runstop_latched
+                    or (automation.goal is None and "inspection_started" not in automation.job) or robot.runstop is not False or robot.runstop_latched
                     or robot.driver_mode != "navigation" or odometry is None
                     or time.monotonic() - odometry[0] >= 0.5):
                 return {"active": False}
+            audio = {k: automation.job[k] for k in ("presentation", "run_id", "alert") if k in automation.job}
             _, x, y = odometry
         labels = {item.get("label") for item in perception.status(private=False)["observations"]}
         events = [event for label, event in (("person", "human"), ("chair", "chair")) if label in labels]
-        return {"active": True, "x": x, "y": y, "events": events}
+        return {"active": True, "x": x, "y": y, "events": events, **audio}
 
     def shutdown_automation():
         robot.disarm()
@@ -1211,6 +1215,24 @@ def create_app(
         stops = [dict(point.model_dump(), name=f"Lap {lap} · waypoint {index}")
                  for lap in range(1, body.laps + 1) for index, point in enumerate(waypoints, 1)]
         return _auto_request(automation.start_navigation, "route", name, stops, body.maintain_map)
+
+    @app.post("/api/navigation/presentation/{routine}")
+    @_serialized
+    def start_presentation(routine: Literal["hallway", "face", "prop"]):
+        _motion_request()
+        if ctx.extras.get("nav_map_name") != "big_map":
+            raise HTTPException(409, "Load big_map and localize at the front of the classroom.")
+        pose = robot.position()
+        if pose is None or math.dist(pose, world(FRONT)) > 1.25:
+            raise HTTPException(409, "Localize and stage Stretch at the marked front position.")
+        stops = _auto_request(presentation_stops, maps_root, routine)
+        if routine != "hallway":
+            _auto_request(automation.require_idle)
+            camera = camera_start()
+            if not any(stream["id"] == "head_stereo" and stream.get("available", True)
+                       for stream in camera["streams"]):
+                raise HTTPException(409, "Start Dashboard 3 with --presentation to enable calibrated stereo.")
+        return _auto_request(automation.start_navigation, "route", "big_map", stops, False, routine)
 
     @app.get("/api/maps/{name}/locations")
     def get_locations(name: str):

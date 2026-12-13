@@ -148,14 +148,15 @@ class Perception:
         self.sources = ()
         self.face_id = False
         self.weapon_alerts = False
+        self.presentation_prop = False
 
-    def start(self, sources, face_id=False, weapon_alerts=False):
+    def start(self, sources, face_id=False, weapon_alerts=False, presentation_prop=False):
         with self.lock:
             selection = tuple(dict.fromkeys([sources] if isinstance(sources, str) else sources))
             if not selection or any(source not in SOURCES for source in selection):
                 raise ValueError("Select at least one supported camera.")
             if self.thread and self.thread.is_alive():
-                if self.enabled.is_set() and (self.sources, self.face_id, self.weapon_alerts) == (selection, face_id, weapon_alerts):
+                if self.enabled.is_set() and (self.sources, self.face_id, self.weapon_alerts, self.presentation_prop) == (selection, face_id, weapon_alerts, presentation_prop):
                     return self.status()
                 raise RuntimeError("Stop detection before changing cameras or detection options.")
             if face_id and (self.registry is None or not all(face_model_paths())):
@@ -165,6 +166,7 @@ class Perception:
             self.sources = selection
             self.face_id = face_id
             self.weapon_alerts = weapon_alerts
+            self.presentation_prop = presentation_prop
             self.state = "starting"
             self.latest.clear()
             self.recent_frames.clear()
@@ -334,7 +336,7 @@ class Perception:
 
     def _weapon_inference(self):
         decoder = CpuDetectors()
-        detector = WeaponDetector(bundle_path())
+        detector = WeaponDetector(bundle_path(), presentation_prop=self.presentation_prop)
         votes = ConfirmedWeapons(max_gap=max(3.0, 0.75 * len(self.sources)))
         return decoder, lambda image, source, observed_at: votes.update(source, observed_at, detector.detect(image))
 

@@ -5,6 +5,7 @@ import logging
 import math
 import threading
 import time
+from uuid import uuid4
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +53,8 @@ class Automation:
         self.interrupt_auto = threading.Event()
         self.patrol_map = None
         self.patrol_recording = False
+        self.presentation_camera = None
+        self.owns_camera = False
 
     def run_worker(self):
         if self.worker is None:
@@ -101,7 +104,7 @@ class Automation:
             goal = self.job.get("goal") or {}
             return deepcopy(goal if goal.get("id") == goal_id else self.history.get(goal_id))
 
-    def start_navigation(self, kind, map_name, stops, maintain_map=True):
+    def start_navigation(self, kind, map_name, stops, maintain_map=True, presentation=None):
         with self.lock:
             self.require_idle()
             self.robot.acknowledge_runstop()
@@ -111,12 +114,20 @@ class Automation:
             self.job = {"kind": kind, "state": "driving", "map_name": map_name,
                         "stops": deepcopy(stops), "index": 0, "results": [], "goal": None}
             try:
+                if presentation:
+                    self.job.update(presentation=presentation, run_id=uuid4().hex)
+                    if presentation != "hallway":
+                        camera = self.presentation_camera
+                        already_running = camera.enabled.is_set()
+                        camera.start(["head_stereo"], False, presentation == "prop", presentation == "prop")
+                        self.owns_camera = not already_running
                 self._submit(stops[0])
             except ActionRejected as exc:
                 self._finish("failed", str(exc))
                 if kind == "single":
                     raise
             except MotionUnconfirmed as exc:
+                self._end_patrol()
                 self.job.update(state="stop_unconfirmed", reason=str(exc))
                 raise
             except Exception as exc:
@@ -199,6 +210,9 @@ class Automation:
         return True
 
     def _end_patrol(self, completed=False):
+        if self.owns_camera:
+            self.presentation_camera.stop()
+            self.owns_camera = False
         if self.patrol_recording:
             self.patrol_map.finish(completed)
             self.patrol_recording = False
@@ -335,6 +349,8 @@ class Automation:
                             self._finish("failed", result.get("stop_reason") or result["error_msg"])
                             return
                         self.job["index"] += 1
+                        if self.job.get("presentation") in {"face", "prop"} and self.job["index"] == 1:
+                            self.job.update(inspection_started=now, reason="Checking the RESTRICTED area.")
                         if self.job["index"] == len(self.job["stops"]):
                             self._finish("completed", "Destination reached." if kind == "single" else "Route completed.")
                             return
@@ -365,12 +381,42 @@ class Automation:
                     self._explore()
             else:
                 try:
+                    if "inspection_started" in self.job and self._inspection_wait(now):
+                        return
                     self._submit(self.job["stops"][self.job["index"]])
                 except MotionUnconfirmed as exc:
                     self._end_patrol()
                     self.job.update(state="stop_unconfirmed", reason=str(exc))
                 except (ActionRejected, RuntimeError) as exc:
                     self._finish("failed", str(exc))
+
+    def _inspection_wait(self, now):
+        elapsed = now - self.job["inspection_started"]
+        # The perception service retains observations for 2.5 seconds.
+        if elapsed < 2.5:
+            return True
+        if "alert" not in self.job:
+            face = self.job["presentation"] == "face"
+            status = self.presentation_camera.status(private=False)
+            observations = status["observations"]
+            lane = status.get("workers", {}).get("faces" if face else "weapon review", "")
+            fault = status.get("error") or (lane if lane.startswith("Error:") else None)
+            if any(o.get("zone") == "RESTRICTED" and o.get("enabled") and
+                   (o.get("label") == "face presence" if face else o.get("kind") == "prop")
+                   for o in observations):
+                self.job["alert"] = "Face detected in RESTRICTED." if face else "Floor prop detected in RESTRICTED. Operator review requested."
+                self.job["return_after"] = now + 9
+            elif fault:
+                self.job["inspection_result"] = "Camera check unavailable: " + fault
+            elif elapsed < 30:
+                return True
+            else:
+                self.job["inspection_result"] = "No confirmed detection in RESTRICTED."
+        if now < self.job.get("return_after", 0):
+            return True
+        del self.job["inspection_started"]
+        self.job["reason"] = "Returning to the front of class."
+        return False
 
     def _scan_arm(self):
         scan = getattr(self.robot, "arm_scan", None)

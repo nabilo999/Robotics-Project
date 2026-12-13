@@ -3,9 +3,15 @@ set -eo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
 usage() {
-  echo "Usage: bash start-dashboard.sh [--teleop-unit NAME.service]"
+  echo "Usage: bash start-dashboard.sh [--presentation] [--teleop-unit NAME.service]"
 }
 
+map_args=()
+if [[ ${1:-} == --presentation ]]; then
+  map_args=(--maps-dir "$PWD/maps")
+  export STRETCH_HEAD_STEREO=1 STRETCH_HEAD_CAMERAS=all
+  shift
+fi
 teleop_unit=
 case "${1:-}" in
   "") ;;
@@ -91,9 +97,9 @@ if [[ "$teleop_unit" == "$managed_unit" ]] &&
   fi
 fi
 if [[ -n "$teleop_unit" ]]; then
-  "$robot_python" monitoring_robot.py --host 127.0.0.1 --port 8081 --rosbridge-port 9092 --teleop-unit "$teleop_unit" &
+  "$robot_python" monitoring_robot.py --host 127.0.0.1 --port 8081 --rosbridge-port 9092 --teleop-unit "$teleop_unit" "${map_args[@]}" &
 else
-  "$robot_python" -m stretch4_nav_webapp.cli --disconnected --host 127.0.0.1 --port 8081 --rosbridge-port 9092 &
+  "$robot_python" -m stretch4_nav_webapp.cli --disconnected --host 127.0.0.1 --port 8081 --rosbridge-port 9092 "${map_args[@]}" &
 fi
 backend_pid=$!
 for ((attempt = 0; attempt < 30; attempt++)); do

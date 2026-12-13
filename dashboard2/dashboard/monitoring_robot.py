@@ -400,6 +400,7 @@ class Robot:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, help="Stretch's trusted LAN address")
+    parser.add_argument("--maps-dir", help="Saved map library for this session")
     parser.add_argument("--teleop-unit", required=True, help="systemd user service for the Teleoperation stack")
     parser.add_argument("--rosbridge-port", type=int, default=9091)
     parser.add_argument("--port", type=int, default=8080)
@@ -425,7 +426,7 @@ def main():
     config = load_config()
     config["rosbridge_port"] = args.rosbridge_port
     processes = ProcessManager()
-    app = create_app(config=config, process_manager=processes,
+    app = create_app(config=config, maps_dir=args.maps_dir, process_manager=processes,
                      robot_link=RobotLink(processes, config, connected=False))
     robot = Robot(app, args.teleop_unit,
                   managed_teleop=(args.teleop_unit == "stretch-monitor-teleop.service" and unit_type == "notify"))
@@ -441,7 +442,7 @@ def main():
             locked = status["phase"] != "idle"
             patrol = status["mode"] == "patrol"
             nav_motion = path in ("/api/navigation/goal", "/api/navigation/route", "/api/navigation/dock", "/api/navigation/undock",
-                                  "/api/navigation/dock/discover/start", "/api/navigation/patrol")
+                                  "/api/navigation/dock/discover/start", "/api/navigation/patrol") or path.startswith("/api/navigation/presentation/")
             lifecycle = path.startswith(("/api/modes/", "/api/mapping/auto/")) or path in (
                 "/api/robot/connection", "/api/robot/home", "/api/robot/stow", "/api/robot/runstop")
             if locked and path == "/api/robot/runstop":

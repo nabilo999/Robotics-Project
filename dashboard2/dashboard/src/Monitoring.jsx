@@ -6,6 +6,7 @@ import LocalAssistant from "./LocalAssistant";
 import OperatorConsole from "./OperatorConsole";
 import Manual from "./Manual";
 import { manualOrigin } from "./connection";
+import { post, useAutomation } from "./vendor/nav/components/MotionTasks";
 import MonitoringMap from "./MonitoringMap";
 import CameraPanel from "./vendor/nav/components/CameraPanel";
 import { DetectionList, usePerception } from "./vendor/nav/components/PerceptionControls";
@@ -102,6 +103,20 @@ export default function Monitoring({
     : supervisor?.detail;
   const liveNav = navEnabled && !usingPeer && active === "navigation";
   const [perception] = usePerception(liveNav);
+  const [task, setTask] = useAutomation(liveNav);
+  const presentation = task?.presentation ? task : null;
+  const routeBusy = ["starting", "driving", "paused", "exploring", "stop_unconfirmed"].includes(task?.state);
+  async function runPresentation(action) {
+    setPending("presentation");
+    try {
+      const path = action === "cancel" ? "/api/navigation/cancel" : "/api/navigation/presentation/" + action;
+      setTask(await post(path));
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setPending("");
+    }
+  }
   const alerts = demo ? (previewAlerts ? DEMO_ALERTS : []) : (perception?.observations || []).filter(
     (item) => item.kind === "weapon" || ["barred", "review"].includes(item.room_access),
   );
@@ -239,6 +254,23 @@ export default function Monitoring({
           </div>
           <h2>Patrol Status</h2>
           <QuipMode />
+          {saved === "big_map" && <section aria-label="Classroom presentation">
+            <h3>Classroom presentation</h3>
+            <details><summary>Staging and route map</summary>
+              <img style={{width:"100%"}} src={new URL("./classroom-route.png", import.meta.url).href}
+                alt="Classroom plan showing the front, far doorway, hallway turnaround and restricted inspection corner." />
+              <p>Stage Stretch at Front (30.56, 24.47 m). In Patrol, localize on big_map. Each run returns to Front.</p>
+            </details>
+            <div className="monitor-buttons">
+              {[["hallway","Hallway loop"],["face","Restricted face check"],["prop","Floor prop check"]].map(([id,label]) =>
+                <button key={id} type="button" disabled={!liveNav || !task || mode !== "patrol" || (managed && (phase !== "ready" || !supervisorOnline)) || stopped || !!pending || routeBusy}
+                  onClick={() => runPresentation(id)}>{label}</button>)}
+              {presentation && routeBusy && <button type="button" disabled={!!pending}
+                onClick={() => runPresentation("cancel")}>Cancel routine</button>}
+            </div>
+            {presentation && <p role="status">{presentation.state} · {presentation.reason || presentation.goal?.target?.name}
+              {presentation.inspection_result && " · " + presentation.inspection_result}</p>}
+          </section>}
           <dl className="monitor-rows">
             <div><dt>Battery</dt><dd>{battery == null ? "—" : `${Math.round(battery)}%`}</dd></div>
             <div><dt>State</dt><dd>{state}</dd></div>
@@ -288,10 +320,11 @@ export default function Monitoring({
         </section>
         <section className="monitor-card monitor-alerts">
           <h2>Alerts</h2>
+          {presentation?.alert && <p role="alert">{presentation.alert}</p>}
           {demo && <button className="secondary" type="button" aria-pressed={previewAlerts}
             onClick={() => setPreviewAlerts(!previewAlerts)}>Preview alerts</button>}
           {demo && previewAlerts && <p>Simulated alerts</p>}
-          {alerts.length ? <DetectionList observations={alerts} /> : <p>No current alerts.</p>}
+          {alerts.length ? <DetectionList observations={alerts} /> : !presentation?.alert && <p>No current alerts.</p>}
         </section>
       </div>
       {saved && <p className="monitor-selected"><span>Loaded environment</span> <strong>{saved}</strong></p>}

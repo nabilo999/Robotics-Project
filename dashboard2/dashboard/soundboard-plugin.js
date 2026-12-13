@@ -29,10 +29,30 @@ export function soundboardPlugin(apiPort) {
       player = entry;
       return done;
     }
+    let runId, lastLineAt = 0, incidentLines = 0, patrolLine = 0;
+    function presentationClip(sample, now) {
+      if (sample.run_id !== runId) {
+        runId = sample.run_id;
+        lastLineAt = incidentLines = patrolLine = 0;
+      }
+      let clip;
+      if (sample.alert && incidentLines < 2 && now - lastLineAt >= 2500) {
+        const line = sample.presentation === "face" && incidentLines === 0
+          ? "Please leave the restricted area." : incidentLines === 0
+            ? "An incident report" : "I've submitted an incident report.";
+        clip = clips.find(item => item.line.startsWith(line));
+        incidentLines++;
+      } else if (!sample.alert && now - lastLineAt >= 12000) {
+        const lines = clips.filter(item => item.category === "General patrol");
+        clip = lines[patrolLine++ % lines.length];
+      }
+      if (clip) lastLineAt = now;
+      return clip;
+    }
     async function tick() {
       const generation = settingsGeneration;
       let sample;
-      if (scheduler.settings.enabled) {
+      {
         try {
           const res = await fetch(`http://127.0.0.1:${apiPort}/api/quip-context`, {signal: AbortSignal.timeout(800)});
           if (res.ok) sample = await res.json();
@@ -44,7 +64,7 @@ export function soundboardPlugin(apiPort) {
           scheduler.reset();
           if (player?.automatic) player.child.kill();
         } else if (!player && Date.now() >= quietUntil) {
-          const clip = scheduler.update(sample, clips, performance.now());
+          const clip = sample.presentation ? presentationClip(sample, Date.now()) : scheduler.update(sample, clips, performance.now());
           if (clip) void play(join(quips, clip.file), true);
         }
       }

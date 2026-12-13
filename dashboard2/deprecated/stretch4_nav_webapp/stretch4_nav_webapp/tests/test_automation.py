@@ -282,3 +282,51 @@ def test_zone_boundary_depth_and_across_doorway():
     assert zone_at(grid, rooms, (0.5, 1))["enabled"] is False
     assert zone_at(grid, rooms, (1.0, 1))["zone"] == "Zone unknown"
     assert zone_at(grid, rooms, None)["zone"] == "Zone unknown"
+
+
+@pytest.mark.parametrize("routine", ["hallway", "face", "prop", "timeout", "cancel"])
+def test_classroom_presentation_uses_saved_map_and_returns(controller, routine):
+    from pathlib import Path
+    from stretch4_nav_webapp.presentation import FRONT, presentation_stops, world
+
+    auto, robot, clock, *_ = controller
+    maps = Path(__file__).resolve().parents[4] / "dashboard" / "maps"
+    mode = "face" if routine in {"timeout", "cancel"} else routine
+    stops = presentation_stops(maps, mode)
+    camera = MagicMock()
+    camera.enabled.is_set.return_value = False
+    auto.presentation_camera = camera
+    camera.status.return_value = {"observations": []}
+    auto.start_navigation("route", "big_map", stops, False, mode)
+    for index, stop in enumerate(stops):
+        robot.pose = stop["x"], stop["y"]
+        robot.goals[index].response = reply(4)
+        auto.tick()
+        if index == 0 and mode != "hallway":
+            assert len(robot.goals) == 1
+            if routine == "cancel":
+                assert auto.cancel()["state"] == "cancelled"
+                auto.tick()
+                assert len(robot.goals) == 1
+                camera.stop.assert_called_once()
+                return
+            item = {"zone": "Zone unknown", "enabled": True,
+                    "label": "face presence" if mode == "face" else "toy_gun",
+                    "kind": "face" if mode == "face" else "prop"}
+            camera.status.return_value["observations"] = [item]
+            clock.now = 3
+            auto.tick()
+            assert "alert" not in auto.job
+            if routine != "timeout":
+                item["zone"] = "RESTRICTED"
+                auto.tick()
+                assert auto.job["alert"]
+                assert len(robot.goals) == 1
+            clock.now = 31
+            auto.tick()
+    assert auto.job["state"] == "completed"
+    assert robot.pose == world(FRONT)
+    if routine == "timeout":
+        assert "alert" not in auto.job and auto.job["inspection_result"]
+    if routine != "hallway":
+        camera.stop.assert_called_once()
