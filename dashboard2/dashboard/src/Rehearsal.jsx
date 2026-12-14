@@ -1,37 +1,21 @@
 import React, { useEffect, useRef, useState } from "react";
-import { QuipMemory } from "../quip-policy";
+import { QuipMemory, routes, position } from "./classroomRoute.js";
 import clips from "../stanley-clips.json";
 import routeMap from "./classroom-route.png";
 import "./rehearsal.css";
 
 const routines = { hallway: "Hallway loop", face: "Restricted face check", prop: "Floor prop check" };
 const memoryKey = "dashboard3.rehearsal.quips";
-const memory = new QuipMemory(JSON.parse(sessionStorage.getItem(memoryKey) || "{}"));
+const memory = new QuipMemory();
+try { memory.history = JSON.parse(sessionStorage.getItem(memoryKey)) || {}; } catch {}
 const recordings = import.meta.glob("../Stanley_quips/*.mp3", { query: "?url", import: "default", eager: true });
 
-function position(points, fraction, slowStart, slowEnd) {
-  const lengths = points.slice(1).map(([x, y], i) => {
-    const length = Math.hypot(x - points[i][0], y - points[i][1]);
-    return i >= slowStart && i < slowEnd ? length * 4 : length;
-  });
-  let remaining = fraction * lengths.reduce((total, distance) => total + distance, 0);
-  for (const [i, length] of lengths.entries()) {
-    if (remaining <= length) {
-      const point = points[i].map((value, axis) => value + (points[i + 1][axis] - value) * remaining / length);
-      return { point, segment: i };
-    }
-    remaining -= length;
-  }
-  return { point: points.at(-1), segment: lengths.length - 1 };
-}
-
 export default function Rehearsal() {
-  const [routes, setRoutes] = useState(null);
-  const [error, setError] = useState("");
+  const [activeRoutes, setRoutes] = useState(routes);
   const [run, setRun] = useState(null);
   const [elapsed, setElapsed] = useState(0);
   const [detect, setDetect] = useState(true);
-  const [sound, setSound] = useState(true);
+  const [sound, setSound] = useState(false);
   const [audioError, setAudioError] = useState(false);
   const audio = useRef(null);
   const hallway = run?.id === "hallway";
@@ -41,9 +25,7 @@ export default function Rehearsal() {
   const hit = run && !hallway && detect && elapsed >= 7;
   const returning = elapsed >= (hallway ? 15 : depart);
   const progress = hallway ? elapsed / duration : Math.min(elapsed / 8, 0.5) + Math.max(0, elapsed - depart) / 8;
-  const { point: [x, y], segment } = routes
-    ? position(hallway ? routes.hallway : routes.inspection, progress, routes.slow_start, routes.slow_end)
-    : { point: [747, 279], segment: 0 };
+  const { point: [x, y], segment } = position(hallway ? activeRoutes.hallway : activeRoutes.inspection, progress, activeRoutes.slow_start, activeRoutes.slow_end);
   const [clip, setClip] = useState(null);
   const cue = hit ? (elapsed >= 12 ? "report" : "alert") : Math.floor(elapsed / 12);
   useEffect(() => {
@@ -54,7 +36,7 @@ export default function Rehearsal() {
     let category = "patrol";
     if (hit) category = cue === "alert" && run.id === "face" ? "warning" : "report";
     const next = memory.next(clips, category);
-    sessionStorage.setItem(memoryKey, JSON.stringify(memory.history));
+    try { sessionStorage.setItem(memoryKey, JSON.stringify(memory.history)); } catch {}
     setClip(next);
   }, [active, run, cue, hit]);
 
@@ -63,9 +45,7 @@ export default function Rehearsal() {
     fetch("/api/rehearsal", {signal: controller.signal}).then(response => {
       if (!response.ok) throw Error();
       return response.json();
-    }).then(setRoutes).catch(() => {
-      if (!controller.signal.aborted) setError("Open this preview with the local demo.py map service running.");
-    });
+    }).then(setRoutes).catch(() => { /* The bundled route supports a standalone rehearsal. */ });
     return () => controller.abort();
   }, []);
 
@@ -98,8 +78,8 @@ export default function Rehearsal() {
   let status = "Ready at Front";
   if (active) {
     if (hallway) {
-      if (segment >= routes.slow_end) status = "Returning to Front";
-      else if (segment >= routes.slow_start) status = "Slow entry through the near door";
+      if (segment >= activeRoutes.slow_end) status = "Returning to Front";
+      else if (segment >= activeRoutes.slow_start) status = "Slow entry through the near door";
       else status = segment >= 5 ? "Following the hallway" : "Heading to the far exit";
     }
     else if (returning) status = "Returning to Front";
@@ -116,9 +96,8 @@ export default function Rehearsal() {
         <div className="rehearsal-actions">
           {Object.entries(routines).map(([id, label]) =>
             <button key={id} className={run?.id === id ? "primary" : "secondary"}
-              disabled={!routes || active} onClick={() => reset(id)}>{label}</button>)}
+              disabled={active} onClick={() => reset(id)}>{label}</button>)}
         </div>
-        {error && <p role="alert">{error}</p>}
         <label><input type="checkbox" checked={detect} disabled={active} onChange={e => {
           reset(null);
           setDetect(e.target.checked);
@@ -134,7 +113,7 @@ export default function Rehearsal() {
           {audioError && <p>Audio unavailable. Captions are active.</p>}
           {run && <button className="secondary" onClick={() => reset(null)}>{active ? "Cancel routine" : "Reset"}</button>}
         </div>
-        <a href="/">Open full dashboard</a>
+        <a href="/">Connected simulation</a> · <a href="/tests/controller.html">Controller test</a>
       </div>
       <div className="rehearsal-plan">
         <img src={routeMap} alt="Blue hallway route and orange inspection route from Front" />

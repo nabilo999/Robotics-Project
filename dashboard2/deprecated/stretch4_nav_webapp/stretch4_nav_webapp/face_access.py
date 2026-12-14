@@ -123,17 +123,17 @@ class FaceRegistry:
 class FaceEncoder:
     """YuNet supplies the landmarks needed to align a face before SFace."""
 
-    def __init__(self):
+    def __init__(self, recognize=True):
         import cv2
 
         yunet, sface = face_model_paths()
-        if not yunet or not sface or not all(Path(model).is_file() for model in (yunet, sface)):
+        if not yunet or not Path(yunet).is_file() or (recognize and (not sface or not Path(sface).is_file())):
             raise RuntimeError("Configure local YuNet and SFace ONNX models before enabling face ID.")
-        if not hasattr(cv2, "FaceRecognizerSF"):
+        if recognize and not hasattr(cv2, "FaceRecognizerSF"):
             raise RuntimeError("Install OpenCV 4 with SFace support.")
         self.cv = cv2
         self.detector = cv2.FaceDetectorYN.create(yunet, "", (320, 320), 0.90)
-        self.encoder = cv2.FaceRecognizerSF.create(sface, "")
+        self.encoder = cv2.FaceRecognizerSF.create(sface, "") if recognize else None
 
     def observations(self, image):
         height, width = image.shape[:2]
@@ -152,7 +152,7 @@ class FaceEncoder:
             if box[2] <= box[0] or box[3] <= box[1]:
                 continue
             embedding = None
-            if min(w, h) >= 48 and x >= 0 and y >= 0 and x + w <= size[0] and y + h <= size[1]:
+            if self.encoder is not None and min(w, h) >= 48 and x >= 0 and y >= 0 and x + w <= size[0] and y + h <= size[1]:
                 aligned = self.encoder.alignCrop(small, face)
                 embedding = normalized(self.encoder.feature(aligned).reshape(-1).tolist())
             result.append((box, embedding))

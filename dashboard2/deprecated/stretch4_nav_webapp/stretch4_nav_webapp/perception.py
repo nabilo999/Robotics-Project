@@ -309,13 +309,13 @@ class Perception:
 
     def _face_inference(self):
         decoder = CpuDetectors()
-        encoder = FaceEncoder() if self.face_id else None
+        encoder = FaceEncoder(recognize=self.face_id) if face_model_paths()[0] else None
 
         def detect(image, _source, _stamp):
             if encoder is None:
-                return decoder.detect(image)
-            identities = self.registry.snapshot()
-            return [{"label": "face presence", "box": box, "confidence": None,
+                return [dict(item, kind="face") for item in decoder.detect(image)]
+            identities = self.registry.snapshot() if self.face_id else ()
+            return [{"label": "face presence", "kind": "face", "box": box, "confidence": None,
                      "face_match": match_face(embedding, identities) if embedding else None}
                     for box, embedding in encoder.observations(image)]
 
@@ -323,7 +323,7 @@ class Perception:
 
     def _object_inference(self):
         models = [CpuDetectors(path, size) for path, size in
-                  ((self.model, 416), (self.extra_model, 640)) if path]
+                  ((self.model, 640), (self.extra_model, 640)) if path]
         counters = {source: 0 for source in self.sources}
 
         def detect(image, source, _stamp):

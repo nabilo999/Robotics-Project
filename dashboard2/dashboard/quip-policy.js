@@ -46,9 +46,35 @@ export class QuipMemory {
 }
 
 export class QuipScheduler {
-  settings = { enabled: false, frequency: policy.frequency.initial, distance: policy.distance.initial };
+  settings = { enabled: false, courtesy: true, frequency: policy.frequency.initial, distance: policy.distance.initial };
   memory = new QuipMemory();
-  reset() { this.previous = null; this.travel = 0; }
+  reset() { this.previous = null; this.travel = 0; this.block = null; }
+  courtesy(sample, clips, now) {
+    if (!this.settings.courtesy || !sample.goal_id || !Number.isFinite(sample.blocked_at)) {
+      this.block = null;
+      return;
+    }
+    const previous = this.block;
+    if (!previous || previous.goal !== sample.goal_id || now - previous.last > 2500 ||
+        sample.blocked_at < previous.stamp || Math.hypot(sample.x - previous.x, sample.y - previous.y) > 0.08) {
+      this.block = {goal: sample.goal_id, x: sample.x, y: sample.y, start: now, last: now,
+        stamp: sample.blocked_at, readings: 1};
+      return;
+    }
+    if (sample.blocked_at === previous.stamp) return;
+    previous.stamp = sample.blocked_at;
+    previous.last = now;
+    previous.readings++;
+    if (previous.readings < 3 || now - previous.start < 4500 || now < this.quietUntil) return;
+    const options = clips.filter(clip => clip.event === "blocked" && clip.file !== this.lastCourtesy);
+    const clip = options[0];
+    if (clip) {
+      this.lastCourtesy = clip.file;
+      this.quietUntil = now + 45000;
+      this.delay(now);
+      return clip;
+    }
+  }
   delay(now) {
     this.due = now + this.settings.frequency * 1000 * (1 + (Math.random() * 2 - 1) * policy.jitter);
   }
@@ -66,7 +92,9 @@ export class QuipScheduler {
       else { this.travel = 0; this.delay(now); }
     }
     this.previous = sample;
-    if (now < this.due || this.travel < this.settings.distance) return;
+    const reminder = this.courtesy(sample, clips, now);
+    if (reminder) return reminder;
+    if (this.block || now < this.due || this.travel < this.settings.distance) return;
     this.delay(now);
     if (Math.random() >= policy.probability) return;
     const clip = this.memory.next(clips, 'patrol', sample.events);

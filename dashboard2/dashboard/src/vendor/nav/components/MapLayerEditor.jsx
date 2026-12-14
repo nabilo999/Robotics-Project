@@ -466,20 +466,11 @@ export default function MapLayerEditor({
     if (tool === 'split') {
       return shapeAnchor ? 'Click the second point across the room.' : 'Click two points to draw a line through the selected room.';
     }
-    if (colorMode === 'keepout') return 'Brush paints keep-out zones; Erase clears them back to free.';
-    if (colorMode === 'speed') return 'Brush paints a slow zone at the chosen speed; Erase restores full speed.';
-    if (colorMode === 'semantic') {
-      return `Brush fills in ${activeRegion.name}; Erase takes the area back to unnamed.`;
-    }
-    if (colorMode === 'binary') {
-      return 'Brush marks the areas the binary filter reacts to; Erase clears them.';
-    }
-    if (colorMode === 'occupancy') {
-      return 'Brush paints walls (occupied); Unknown paints unseen space (grey); Erase clears to free space.';
-    }
-    return 'Brush paints walls (occupied); Erase clears to free space.';
+    if (tool === 'unknown') return 'Mark unseen space.';
+    return null;
   };
 
+  const hint = shapeHint();
   return (
     <>
       <div className="edit-tools">
@@ -516,7 +507,7 @@ export default function MapLayerEditor({
             disabled={!canUndo}
             title="Undo last change (Ctrl/Cmd+Z)"
           >
-            ↶ Undo
+            Undo
           </button>
           {selectedId != null && (
             <button
@@ -565,7 +556,7 @@ export default function MapLayerEditor({
           )}
         </div>
         )}
-        <p className="cp-hint">{shapeHint()}</p>
+        {hint && <p className="cp-hint">{hint}</p>}
       </div>
       <div className="viewer-wrap" onPointerUp={endStroke} onPointerLeave={endStroke}>
         <MapViewer

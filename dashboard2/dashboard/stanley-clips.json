@@ -64,12 +64,14 @@
   {
     "file": "Narrator-(The-Stanley-Parable)-2026-12-09-23-28-Please-resist-the-overwhelming-human-urge-to-sta.mp3",
     "category": "Human interaction",
-    "line": "Please resist the overwhelming human urge to stand directly in my way."
+    "line": "Please resist the overwhelming human urge to stand directly in my way.",
+    "event": "blocked"
   },
   {
     "file": "Narrator-(The-Stanley-Parable)-2026-12-09-23-30-Would-you-mind-Some-of-us-are-working.mp3",
     "category": "Human interaction",
-    "line": "Would you mind? Some of us are working."
+    "line": "Would you mind? Some of us are working.",
+    "event": "blocked"
   },
   {
     "file": "Narrator-(The-Stanley-Parable)-2026-12-09-23-30-An-incident-report-has-been-generated.-Thrilling.mp3",

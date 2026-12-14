@@ -576,3 +576,58 @@ a:focus-visible {
 .upstream.working .viewer-wrap {
   min-height: 500px;
 }
+
+/* Keep page-specific form and card rules separate from Home and the map editor. */
+.connection-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 18px;
+  margin-top: 22px;
+  align-items: start;
+  max-width: 1080px;
+}
+.connection-layout .settings, .map-setup {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  min-width: 0;
+  max-width: none;
+}
+.connection-layout .settings > :is(.field,p), .map-setup .field {
+  margin: 0;
+  max-width: none;
+  min-width: 0;
+}
+.connection-layout .settings button { justify-self: start; }
+.connection-layout input, .connection-layout select, .map-setup input { min-width: 0; }
+.map-setup {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  margin-bottom: 16px;
+}
+.map-setup .field:only-child { grid-column: 1 / -1; max-width: 560px; }
+.map-method { display: flex; gap: 6px; }
+.map-method button.btn { flex: 1; min-height: 40px; padding: 8px 16px; white-space: nowrap; }
+.map-method button[aria-pressed="true"] { background: #165eac; color: white; border-color: #165eac; }
+.library .map-card {
+  display: grid;
+  grid-template-rows: 155px 1fr auto;
+  gap: 14px;
+  min-width: 0;
+}
+.library .map-card h3, .library .map-card > div:last-child {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.library .map-card > div:last-child { display: flex; gap: 8px; }
+.library .map-card .primary { flex: 1; }
+.library .map-card button + button { margin: 0; }
+.body[data-page="Mapping"] > .empty { padding: 24px 16px; }
+.body[data-page="Mapping"] > .empty p { margin: 8px 0 0; }
+.body[data-page="Mapping"] > .empty button { margin-top: 14px; }
+@media(max-width:760px) {
+  .connection-layout, .map-setup { grid-template-columns: minmax(0,1fr); }
+  .connection-layout .settings button { width: 100%; }
+  .body[data-page="Mapping"] > .tabs { display: grid; grid-template-columns: repeat(3,1fr); gap: 0; }
+  .body[data-page="Mapping"] > .tabs button { font-size: 13px; padding: 10px 3px; }
+}

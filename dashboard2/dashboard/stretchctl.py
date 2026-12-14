@@ -25,6 +25,12 @@ def parser():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--url", default=os.environ.get("STRETCH_DASHBOARD_URL", "http://127.0.0.1:8081"))
     groups = cli.add_subparsers(dest="group", required=True)
+    pickup = groups.add_parser("pickup", help="Simulation and read-only alignment").add_subparsers(dest="action", required=True)
+    sim = pickup.add_parser("simulate")
+    sim.add_argument("--offset-mm", type=float, default=15)
+    sim.add_argument("--mass-g", type=float, default=40)
+    check = pickup.add_parser("check")
+    check.add_argument("--source", choices=["left_gripper", "right_gripper"], default="left_gripper")
     robot = groups.add_parser("robot").add_subparsers(dest="action", required=True)
     for action in ("connect", "disconnect", "readiness", "home", "stow", "runstop", "release"):
         robot.add_parser(action)
@@ -79,6 +85,10 @@ def parser():
     drawn = route.add_parser("start-drawn")
     drawn.add_argument("map")
     drawn.add_argument("--laps", type=int, default=1)
+    drawn.add_argument("--loop", action="store_true", help="Repeat the drawn patrol until cancelled")
+    drawn.add_argument("--start-at", help="Arm a patrol for the next HH:MM time")
+    drawn.add_argument("--zone", default="UTC", help="IANA time zone for --start-at, defaults to UTC")
+    drawn.add_argument("--daily", action="store_true", help="Repeat a finite patrol every day at --start-at")
     drawn.add_argument("--keep-map", action="store_true", help="Omit saved LiDAR map updates for this patrol")
     for action in ("status", "watch", "cancel"):
         route.add_parser(action)
@@ -131,6 +141,11 @@ def dispatch(args):
         return request(args.url, "/api/" + path, "POST", {} if body is None else body)
 
     group, action = args.group, args.action
+    if group == "pickup":
+        from pickup import alignment, simulate
+        if action == "simulate":
+            return simulate(args.offset_mm, args.mass_g)
+        return alignment(lambda: get("perception"), args.source)
     if group == "robot":
         if action in {"connect", "disconnect"}:
             return post("robot/connection", {"connected": action == "connect"})
@@ -189,7 +204,15 @@ def dispatch(args):
         options = {"maintain_map": False} if getattr(args, "keep_map", False) else {}
         if action in {"drawn", "start-drawn"}:
             path = f"maps/{quote(args.map, safe='')}/patrol"
-            return get(path) if action == "drawn" else post("navigation/patrol", {"map_name": args.map, "laps": args.laps, **options})
+            if action == "drawn":
+                return get(path)
+            if args.loop:
+                options["loop"] = True
+            if args.start_at:
+                options.update(start_at=args.start_at, zone=args.zone)
+            if args.daily:
+                options["daily"] = True
+            return post("navigation/patrol", {"map_name": args.map, "laps": args.laps, **options})
         if action == "start":
             return post("navigation/route", {"map_name": args.map, "location_ids": args.ids, **options})
         if action == "cancel":

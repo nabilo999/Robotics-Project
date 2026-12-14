@@ -9,12 +9,14 @@ Usage: bash setup-robot.sh [--face-presence] [--face-id]
 
 Run on Stretch 4 with Ubuntu 24.04, ROS 2 Jazzy, and the installed Stretch
 ROS workspace. With no options, install the base dashboard and keep any
-saved vision configuration. Supply all desired vision options together
+saved vision configuration. Setup also installs Ollama and caches the local
+chat model unless STRETCH_CHAT_MODEL=off. Set STRETCH_CHAT_MODEL to a
+local model tag to override the default. Supply all desired vision options together
 when updating that configuration. See README.md for the model files.
 
---face-presence         Install OpenCV for basic face detections
+--face-presence         Install OpenCV and YuNet for face detection
 --face-id               Install Face ID models and enable calibrated stereo
---general-models        Download the official YOLO11n and YOLO11s COCO models
+--general-models        Download YOLO11s and YuNet for general objects, people, and faces
 --object-model PATH     Use a trusted local Ultralytics .onnx or .pt model
 --extra-object-model PATH  Alternate with a second trusted model at higher resolution
 --weapon-bundle DIR     Use your local RoboticsFall2026 v5.2 review bundle
@@ -57,7 +59,7 @@ done
 [[ "$(uname -s)" == Linux && -r /etc/os-release ]] || fail "Run this on Stretch's Ubuntu desktop."
 source /etc/os-release
 [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]] || fail "Ubuntu 24.04 is required."
-[[ $EUID -ne 0 ]] || fail "Run as your normal Stretch user. The installer uses sudo only for missing Ubuntu packages."
+[[ $EUID -ne 0 ]] || fail "Run as your normal Stretch user. Setup may use sudo for Ubuntu packages and to start an existing system Ollama service."
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 dashboard="$root/dashboard"
@@ -152,12 +154,9 @@ fetch_model() {
 if (( general_models )); then
   mkdir -p -- "$model_dir"
   release=https://github.com/ultralytics/assets/releases/download/v8.3.0
-  fetch_model "$release/yolo11n.pt" "$model_dir/yolo11n.pt" \
-    0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1
   fetch_model "$release/yolo11s.pt" "$model_dir/yolo11s.pt" \
     85a76fe86dd8afe384648546b56a7a78580c7cb7b404fc595f97969322d502d5
-  object_model="$model_dir/yolo11n.pt"
-  extra_model="$model_dir/yolo11s.pt"
+  object_model="$model_dir/yolo11s.pt"
 fi
 
 if ! command -v npm >/dev/null || [[ "$(node --version 2>/dev/null)" != v22.* ]]; then
@@ -216,16 +215,22 @@ if (( face_presence || face_id )) || [[ -n "$object_model" || -n "$extra_model" 
   "$python" -c 'import cv2; assert hasattr(cv2, "CascadeClassifier")'
   opt_config=$(mktemp "$dashboard/.robot-vision.env.XXXXXX")
   trap 'rm -f -- "$opt_config"' EXIT
-  if (( face_id )); then
-    "$python" -c 'import cv2; assert hasattr(cv2, "FaceDetectorYN") and hasattr(cv2, "FaceRecognizerSF")'
+  if (( face_id || face_presence || general_models )); then
+    "$python" -c 'import cv2; assert hasattr(cv2, "FaceDetectorYN")'
     mkdir -p -- "$model_dir"
     zoo=https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models
     fetch_model "$zoo/face_detection_yunet/face_detection_yunet_2023mar.onnx" "$model_dir/yunet.onnx" \
       8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
+    printf 'STRETCH_FACE_YUNET=%s\n' "$model_dir/yunet.onnx" >> "$opt_config"
+  fi
+  if (( general_models || face_id )); then
+    printf 'STRETCH_HEAD_STEREO=1\n' >> "$opt_config"
+  fi
+  if (( face_id )); then
+    "$python" -c 'import cv2; assert hasattr(cv2, "FaceRecognizerSF")'
     fetch_model "$zoo/face_recognition_sface/face_recognition_sface_2021dec.onnx" "$model_dir/sface.onnx" \
       0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79
-    printf 'STRETCH_FACE_YUNET=%s\nSTRETCH_FACE_SFACE=%s\nSTRETCH_HEAD_STEREO=1\n' \
-      "$model_dir/yunet.onnx" "$model_dir/sface.onnx" >> "$opt_config"
+    printf 'STRETCH_FACE_SFACE=%s\n' "$model_dir/sface.onnx" >> "$opt_config"
   fi
   if [[ -n "$object_model" ]]; then
     "$python" -c 'import ultralytics'
@@ -249,4 +254,7 @@ if (( face_presence || face_id )) || [[ -n "$object_model" || -n "$extra_model" 
   trap - EXIT
 fi
 
+if ! bash "$root/dashboard/ensure-chat.sh" --setup; then
+  echo 'Local chat setup failed. Retry with bash dashboard/ensure-chat.sh --setup. Other dashboard features remain available.' >&2
+fi
 printf '\nSetup complete. From %s, start Dashboard 2 with:\n  bash dashboard/start-dashboard.sh\n' "$root"

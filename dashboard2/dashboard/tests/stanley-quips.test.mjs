@@ -24,6 +24,26 @@ test("registry covers every recording, and selection respects context and histor
   assert.equal(chooseClip(clips, [], ["human"], () => 0).event, "human");
 });
 
+test("courtesy clips require new observations on one stopped goal and respect cooldown", () => {
+  const scheduler = new QuipScheduler();
+  Object.assign(scheduler.settings, {enabled: true, distance: 20});
+  const poll = (now, stamp, goal = "a") => scheduler.update({
+    active: true, x: 1, y: 2, blocked_at: stamp, goal_id: goal,
+  }, clips, now);
+  for (let i = 0; i <= 6; i++) assert.equal(poll(i * 1000, 1), undefined);
+  scheduler.reset();
+  for (let i = 0; i < 5; i++) assert.equal(poll(7000 + i * 1000, i + 2), undefined);
+  const first = poll(12000, 7);
+  assert.equal(first.event, "blocked");
+  for (let i = 0; i < 46; i++) {
+    const clip = poll(13000 + 1000 * i, 8 + i, "b");
+    if (i === 44) {
+      assert.equal(clip.event, "blocked");
+      assert.notEqual(clip.file, first.file);
+    } else assert.equal(clip, undefined);
+  }
+});
+
 test("elapsed time and traveled path must both qualify on the same patrol", t => {
   t.mock.method(Math, "random", () => 0);
   const scheduler = new QuipScheduler();

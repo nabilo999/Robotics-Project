@@ -1,3 +1,4 @@
+import { makeStretchReader, sendStretchCommand } from "./stretchPad.js";
 import React, { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUp,
@@ -7,6 +8,7 @@ import {
   Square,
   Video,
 } from "lucide-react";
+import "./operator-panels.css";
 import { RemoteRobot } from "shared/remoterobot";
 import { WebRTCConnection } from "shared/webrtcconnections";
 import { CameraPicker, CameraTiles, useCameraView } from "./CameraViews";
@@ -39,9 +41,24 @@ const peerCameras = [
   { id: "gripper", label: "Gripper camera" },
 ];
 
-function PeerVideo({ stream, label, observations, compact }) {
+function PeerVideo({ stream, label, observations, compact, onFrame }) {
   const video = useRef(null);
-  useEffect(() => { video.current.srcObject = stream; }, [stream]);
+  useEffect(() => {
+    const element = video.current;
+    element.srcObject = stream;
+    if (!onFrame) return;
+    let frame;
+    function painted() {
+      onFrame();
+      frame = element.requestVideoFrameCallback(painted);
+    }
+    if (!element.requestVideoFrameCallback) {
+      element.addEventListener("timeupdate", onFrame);
+      return () => element.removeEventListener("timeupdate", onFrame);
+    }
+    frame = element.requestVideoFrameCallback(painted);
+    return () => element.cancelVideoFrameCallback(frame);
+  }, [stream, onFrame]);
   return <div className="camera-tile__view">
     <video ref={video} aria-label={`${label} live video`} autoPlay playsInline muted />
     {observations?.length > 0 && <CameraDetections observations={observations} width={640} height={480} compact={compact} />}
@@ -56,6 +73,7 @@ export default forwardRef(function Manual({
   managedCameraUrl,
   camera,
   sampleDetections,
+  liveObservations,
   initialJoined = false,
   onStatus,
   onConnectionError,
@@ -70,6 +88,22 @@ export default forwardRef(function Manual({
   const [headAngle, setHeadAngle] = useCameraView("head-angle", "right");
   const [controlMode, setControlMode] = useState("basic");
   const [gamepadOnline, setGamepadOnline] = useState(false);
+  const gripFrame = useRef(-Infinity);
+  const [gripVideo, setGripVideo] = useState(false);
+  const markGripFrame = useRef(() => { gripFrame.current = performance.now(); }).current;
+  useEffect(() => {
+    if (controlMode !== "grip") return;
+    const timer = setInterval(() => {
+      const fresh = performance.now() - gripFrame.current < 800;
+      setGripVideo(fresh);
+      if (!fresh) stop();
+    }, 100);
+    return () => {
+      clearInterval(timer);
+      gripFrame.current = -Infinity;
+      setGripVideo(false);
+    };
+  }, [controlMode]);
   const held = useRef(null),
     robot = useRef(null),
     permitted = useRef(false),
@@ -275,17 +309,33 @@ export default forwardRef(function Manual({
     };
   }
   useEffect(() => {
-    if (controlMode !== "gamepad" || !ready) return undefined;
+    if (!["gamepad","stretch"].includes(controlMode) || !ready || !canDrive) return undefined;
     let frame;
     let armed = false;
     let last = '';
-    const reset = () => { armed = false; last = ''; stop(); };
+    const readStretch = makeStretchReader();
+    const reset = () => { readStretch(null, false); armed = false; last = ''; stop(); };
     const axis = (value) => Math.abs(value || 0) > 0.16 ? Math.round(value * 12) / 12 : 0;
     function poll() {
-      const pad = Array.from(navigator.getGamepads?.() || []).find((item) => item?.mapping === "standard");
+      let pad;
+      try {
+        pad = Array.from(navigator.getGamepads?.() || []).find(item => item?.connected && item.mapping === "standard");
+      } catch {
+        reset();
+        setGamepadOnline(false);
+        return;
+      }
       setGamepadOnline(Boolean(pad));
       if (!pad || document.hidden || !document.hasFocus() || !permitted.current) {
         reset();
+      } else if (controlMode === "stretch") {
+        const command = readStretch(pad, true);
+        const next = command?.join(",") || "";
+        if (next !== last) {
+          if (command) hold(remote => sendStretchCommand(remote, command));
+          else stop();
+          last = next;
+        }
       } else if ((pad.buttons[7]?.value || 0) < 0.5) {
         if (last) stop();
         last = '';
@@ -319,29 +369,31 @@ export default forwardRef(function Manual({
       }
       frame = requestAnimationFrame(poll);
     }
+    document.addEventListener("visibilitychange", reset);
     window.addEventListener("blur", reset);
     window.addEventListener("gamepaddisconnected", reset);
     frame = requestAnimationFrame(poll);
     return () => {
       cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", reset);
       window.removeEventListener("blur", reset);
       window.removeEventListener("gamepaddisconnected", reset);
       stop();
     };
-  }, [controlMode, ready]);
+  }, [controlMode, ready, canDrive]);
 
   const selectedCamera = view === "all" || peerCameras.some(({ id }) => id === view) ? view : "overhead";
   const peerVideoVisible = enabled && Object.values(streams).some(Boolean) && state !== "Connection lost";
   return (
     <>
       <section className="monitor-card monitor-camera">
-        <h2>Live Camera</h2>
-        {camera || ((peerVideoVisible || (enabled && joined && managedCameraUrl && selectedCamera === "all")) ? (
+        <h2>Live camera</h2>
+        {camera || ((peerVideoVisible || (enabled && joined && managedCameraUrl)) ? (
           <div className="monitor-peer-camera">
-            <div className="monitor-camera-controls">
-              <CameraPicker cameras={peerCameras} selected={selectedCamera} onSelect={selectView} />
+            <div className="monitor-camera-controls manual-camera-controls">
+              {!managedCameraUrl && controlMode !== "grip" && <CameraPicker cameras={peerCameras} selected={selectedCamera} onSelect={selectView} />}
               {session.mode !== "demo" && streams.overhead && selectedCamera !== "gripper" &&
-                !(managedCameraUrl && selectedCamera === "all") && (
+                !managedCameraUrl && (
                 <select className="camera-picker" aria-label="Head camera angle" value={headAngle}
                   onChange={(event) => {
                     const angle = event.target.value;
@@ -355,10 +407,12 @@ export default forwardRef(function Manual({
                 </select>
               )}
             </div>
-            {managedCameraUrl && selectedCamera === "all" ? <TeleoperationCameraGrid rosbridgeUrl={managedCameraUrl} />
+            {managedCameraUrl ? <TeleoperationCameraGrid rosbridgeUrl={managedCameraUrl}
+              observations={liveObservations} gripFrame={controlMode === "grip" ? markGripFrame : null} />
               : <CameraTiles cameras={peerCameras} selected={selectedCamera}
               renderCamera={({ id, label }, compact) =>
-                streams[id] ? <PeerVideo stream={streams[id]} label={label} observations={sampleDetections?.[id]} compact={compact} />
+                streams[id] ? <PeerVideo stream={streams[id]} label={label}
+                  onFrame={controlMode === "grip" && id === "gripper" ? markGripFrame : null} observations={sampleDetections?.[id]} compact={compact} />
                   : <div className="camera-tile__view"><p>Waiting for video…</p></div>} />}
           </div>
         ) : (
@@ -368,22 +422,27 @@ export default forwardRef(function Manual({
           </div>
         ))}
       </section>
-      <section className="monitor-card monitor-drive">
+      <section className="monitor-card monitor-drive manual-panel">
         <h2>Teleoperation</h2>
         <label className="field">Control mode
-          <select value={controlMode} onChange={(event) => { stop(); setControlMode(event.target.value); }}>
+          <select value={controlMode} onChange={(event) => {
+            stop();
+            setControlMode(event.target.value);
+            if (event.target.value === "grip" && !managedCameraUrl) selectView("gripper");
+          }}>
             <option value="basic">Basic arrows</option>
-            <option value="advanced">Advanced base, arm and wrist</option>
-            <option value="gamepad">Gamepad connected to this browser</option>
+            <option value="advanced">Advanced</option>
+            <option value="grip">Precision pickup</option>
+            <option value="gamepad">Browser gamepad</option>
+            <option value="stretch">Stretch 4 gamepad (joint space)</option>
           </select>
         </label>
         {enabled && !baseDriveConfigured && (
             <p>
-              Live driving awaits the robot-side command timeout check. Camera
-              and status are available.
+              Driving disabled until the robot verifies its command timeout.
             </p>
           )}
-        {controlMode !== "gamepad" && <div className="pad">
+        {["basic", "advanced"].includes(controlMode) && <div className="pad">
           {directions.map(([Icon, label, lin, ang], i) => (
             <button
               key={label}
@@ -393,12 +452,29 @@ export default forwardRef(function Manual({
               disabled={!ready || !canDrive}
               {...holdButton(() => press(lin, ang))}
             >
-              <Icon size={20} />
+              <Icon size={20} aria-hidden="true" />
             </button>
           ))}
         </div>}
+        {controlMode === "grip" && <div className="advanced-drive precision-pickup">
+          {!gripVideo && <p role="status">Waiting for gripper video…</p>}
+          <p>Watch the gripper camera. Hold to move. Release to stop.</p>
+          {[
+            ["Arm", "arm_joint", 0.012, "Retract", "Extend"],
+            ["Wrist", "wrist_yaw_joint", 0.08, "Yaw −", "Yaw +"],
+            ["Pitch", "wrist_pitch_joint", 0.08, "Up", "Down"],
+            ["Fingers", "gripper_joint", 0.008, "Close", "Open"],
+            ["Lift", "lift_joint", 0.012, "Lower", "Raise"],
+          ].map(([name, joint, rate, minus, plus]) => <div key={joint} className="advanced-joint">
+            <span>{name}</span>
+            {[minus, plus].map((label, index) => <button key={label} type="button" aria-label={`${name} ${label}`}
+              disabled={!ready || !canDrive || !gripVideo}
+              {...holdButton(() => hold(remote => remote.setJointVelocity(joint, index ? rate : -rate)))}>
+              {label}</button>)}
+          </div>)}
+        </div>}
         {controlMode === "advanced" && <div className="advanced-drive">
-          <div className="monitor-buttons">{lateralDirections.map(([label, speed]) => (
+          <div className="manual-strafe">{lateralDirections.map(([label, speed]) => (
             <button type="button" key={label} disabled={!ready || !canDrive}
               {...holdButton(() => press(0, 0, speed))}>{label}</button>
           ))}</div>
@@ -411,13 +487,18 @@ export default forwardRef(function Manual({
             </button>)}
           </div>)}
         </div>}
+        {controlMode === "stretch" && <p role="status">
+          {!ready || !canDrive ? "Connect the operator and enable controls."
+            : !gamepadOnline ? "Connect a standard gamepad and press a button."
+            : "Center controls, then hold LT. Left stick drives, bumpers turn, D-pad moves lift and arm. Right stick moves wrist. RT + bumper rolls. A closes, B opens."}
+        </p>}
         {controlMode === "gamepad" && <p role="status">
-          {!ready ? "Enable controls and connect the operator first."
-            : gamepadOnline ? "Hold the right trigger to drive. Also hold the left bumper for lift, arm, and wrist controls."
-              : "Connect a standard USB or Bluetooth gamepad and press a button."}
+          {!ready ? "Connect the operator and enable controls."
+            : gamepadOnline ? "Hold the right trigger to drive. Add the left bumper for arm and wrist control."
+              : "Connect a gamepad and press a button."}
         </p>}
         {enabled && (
-          <button className="secondary" onClick={() => setJoined(!joined)}>
+          <button className="secondary manual-session" onClick={() => setJoined(!joined)}>
             {joined
               ? "Disconnect session"
               : session.mode === "demo"

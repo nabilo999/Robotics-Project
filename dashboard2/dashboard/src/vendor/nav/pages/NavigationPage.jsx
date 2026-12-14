@@ -1,3 +1,4 @@
+import { Play } from 'lucide-react';
 // Adapted for the Stretch 4 Security Robot dashboard. See licenses/ and README.md.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
@@ -25,12 +26,12 @@ const TOOLS = [
 ];
 
 const TOOL_HINT = {
-  initial: 'Click-drag on the map where the robot actually is; the arrow sets its facing.',
+  initial: 'Drag from the robot position in the direction it faces.',
   location: 'Placing a location — click-drag on the map.',
   dock: 'Placing the dock — click-drag on the map.',
-  goal: 'The map is armed for Set goal.',
+  goal: 'Drag to set a destination and heading. Stretch will drive there.',
   patrol: 'Click or drag each waypoint in order. Save the route before starting it.',
-  view: 'Pan: left-drag to move the map, scroll to zoom. Neither of these moves the robot.',
+  view: 'Drag to pan. Scroll to zoom.',
 };
 
 const LAYERS = [
@@ -113,6 +114,10 @@ export default function NavigationPage({
   const [patrolDirty, setPatrolDirty] = useState(false);
   const [patrolPending, setPatrolPending] = useState(false);
   const [patrolLaps, setPatrolLaps] = useState(1);
+  const [patrolLoop, setPatrolLoop] = useState(false);
+  const [patrolStartTime, setPatrolStartTime] = useState('');
+  const [patrolDaily, setPatrolDaily] = useState(false);
+  const patrolZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const [maintainMap, setMaintainMap] = useState(true);
   const [filtersNote, setFiltersNote] = useState('');
   const [notice, setNotice] = useState('');
@@ -195,7 +200,10 @@ export default function NavigationPage({
         setPatrolDirty(false);
         setClickMode('view');
       } else {
-        await api('/api/navigation/patrol', { method: 'POST', body: JSON.stringify({ map_name: mapName, laps: patrolLaps, ...(!maintainMap && { maintain_map: false }) }) });
+        await api('/api/navigation/patrol', { method: 'POST', body: JSON.stringify({ map_name: mapName, laps: patrolLaps,
+          ...(patrolLoop && { loop: true }),
+          ...(patrolStartTime && { start_at: patrolStartTime, zone: patrolZone, daily: patrolDaily }),
+          ...(!maintainMap && { maintain_map: false }) }) });
       }
     } catch (error) {
       onError?.(error.message);
@@ -554,9 +562,10 @@ export default function NavigationPage({
   }, [selectedMap]);
 
   const filterHelp = (painted, has, paintedText, kind) => {
+    if (!selectedMap) return 'Choose a map first.';
     if (painted) return paintedText;
-    if (has) return `The ${kind} layer is empty — paint zones in Edit Map first.`;
-    return `This map has no ${kind} layer — paint one in Edit Map.`;
+    if (has) return `Add ${kind} zones in Edit Map.`;
+    return `Create a ${kind} layer in Edit Map.`;
   };
 
   const startNav = async ({ skipReadiness } = {}) => {
@@ -918,18 +927,6 @@ export default function NavigationPage({
   };
   const shownLayers = LAYERS.filter((l) => layerShown[l.key]).length;
 
-  const mapHelp = !selectedMap
-    ? 'Maps are saved under your fleet maps folder.'
-    : selectedMap.needs_setup
-      ? 'This map is not in the layout this app uses, so it cannot be navigated yet.'
-    : selectedMap.keepout_painted && selectedMap.speed_painted
-      ? 'This map has painted keepout and speed zones.'
-      : selectedMap.keepout_painted
-        ? 'This map has painted keepout zones.'
-        : selectedMap.speed_painted
-          ? 'This map has painted speed zones.'
-          : 'No keepout or speed zones painted yet — add them in Edit Map if you want them.';
-
   // Every hook is above this line — the preflight screen is a full-page state.
   if (!navActive) {
     return (
@@ -953,21 +950,17 @@ export default function NavigationPage({
         <div className="pf-field">
           <label className="pf-field__label" htmlFor="pf-map">Map</label>
           <select id="pf-map" value={mapName} onChange={(e) => {setMapName(e.target.value);onMapChange?.(e.target.value);}}>
-            <option value="">— pick a map —</option>
+            <option value="">Choose a map</option>
             {maps.map((m) => (
               <option key={m.name} value={m.name}>
                 {m.needs_setup ? `${m.name} — needs setup` : m.name}
               </option>
             ))}
           </select>
-          <p className="pf-field__help">{mapHelp}</p>
           {selectedMap?.needs_setup && (
             <div className="pf-setup" role="status">
               <p className="pf-setup__text">
-                <strong>{mapName}</strong> didnt come from the app — its files are not
-                named the way this app expects. Set it up and a copy is made in the right
-                layout, with empty keepout and speed zones ready to paint. Your original
-                files are left untouched.
+                Set up a copy of <strong>{mapName}</strong> with empty keepout and speed layers. The original files stay unchanged.
               </p>
               <button
                 type="button"
@@ -995,7 +988,7 @@ export default function NavigationPage({
             {filterHelp(
               selectedMap?.keepout_painted,
               selectedMap?.has_keepout,
-              'Keep the robot out of the areas you painted in Edit Map.',
+              'Avoid marked areas.',
               'keepout'
             )}
           </span>
@@ -1013,7 +1006,7 @@ export default function NavigationPage({
             {filterHelp(
               selectedMap?.speed_painted,
               selectedMap?.has_speed,
-              'Slow the robot down in the areas you painted in Edit Map.',
+              'Slow down in marked areas.',
               'speed'
             )}
           </span>
@@ -1026,7 +1019,6 @@ export default function NavigationPage({
     <>
       <aside className="ctrl-panel">
         <div className="ctrl-panel__head">
-          <h2 className="ctrl-panel__title">Navigation</h2>
           <p className="cp-sub">Map: {mapName || '—'}</p>
           {filtersNote && <p className="cp-sub">{filtersNote}</p>}
           {startedUnchecked && (
@@ -1054,7 +1046,6 @@ export default function NavigationPage({
 
           <section className="cp-sect">
             <h3 className="cp-sect__title">Map tools</h3>
-            <p className="cp-hint">Nothing here moves the robot.</p>
             <div className="seg" role="radiogroup" aria-label="Map click tool" ref={segRef} onKeyDown={onSegKey}>
               {TOOLS.map((t) => (
                 <button
@@ -1076,8 +1067,7 @@ export default function NavigationPage({
           </section>
 
           <section className="cp-sect cp-sect--moves">
-            <h3 className="cp-sect__title">Goal</h3>
-            <p className="cp-hint">These move the robot.</p>
+            <h3 className="cp-sect__title">Drive to goal</h3>
             <div className="cp-cmds cp-cmds--split">
               <button
                 type="button"
@@ -1098,26 +1088,35 @@ export default function NavigationPage({
                 Cancel goal
               </button>
             </div>
-            {goalTask?.reason && <p role="status">{goalTask.reason}</p>}
+            {goalTask?.reason && goalTask.reason !== goalTask.goal?.error_msg && <p role="status">{goalTask.reason}</p>}
             <GoalResult goal={goalTask?.goal} />
-            <p className="cp-hint">
-              {clickMode === 'goal'
-                ? 'Click-drag on the map to set the goal position + direction.'
-                : 'Pick Set goal, then click-drag a destination on the map.'}
-            </p>
           </section>
 
           <details className="cp-sect">
             <summary className="cp-sect__title">Draw patrol</summary>
-            <p>{patrol.length} waypoints · {patrolDirty ? 'Unsaved changes' : 'Saved route'}</p>
+            <p>{patrol.length} {patrol.length === 1 ? 'waypoint' : 'waypoints'}{patrolDirty ? ' · Unsaved changes' : patrol.length ? ' · Saved' : ''}</p>
             <label className="field">Laps
               <input type="number" min="1" max="10" step="1" value={patrolLaps}
                 onChange={(event) => setPatrolLaps(Number(event.target.value))} />
             </label>
             <label className="field"><input type="checkbox" checked={maintainMap}
               onChange={(event) => setMaintainMap(event.target.checked)} /> Update saved LiDAR map</label>
-            {maintainMap && <p className="cp-hint">A patrol collects LiDAR scans as Stretch moves. The saved map changes after two completed patrols confirm the same change from different positions.</p>}
+            {maintainMap && <p className="cp-hint">Updates require two completed patrols and different viewing positions.</p>}
             <PatrolMapStatus update={automation?.map_name === mapName ? automation.map_update : null} />
+            <label className="field"><input type="checkbox" checked={patrolLoop} disabled={patrolDaily}
+              onChange={(event) => setPatrolLoop(event.target.checked)} /> Loop until cancelled</label>
+            <label className="field">Start at ({patrolZone})
+              <input type="time" value={patrolStartTime} onChange={(event) => {
+                setPatrolStartTime(event.target.value);
+                if (!event.target.value) setPatrolDaily(false);
+              }} />
+            </label>
+            {patrolStartTime && <label className="field"><input type="checkbox" checked={patrolDaily}
+              disabled={patrolLoop} onChange={(event) => setPatrolDaily(event.target.checked)} /> Repeat daily</label>}
+            {automation?.state === 'waiting_patrol' && automation.map_name === mapName &&
+              <p role="status">Next start {new Date(automation.next_start).toLocaleString()} · {automation.reason}</p>}
+            {automation?.state === 'failed' && automation.map_name === mapName && automation.repeat &&
+              <p role="alert">{automation.reason}</p>}
             {patrol.length * patrolLaps > 50 && <p>Choose fewer laps to stay within 50 total waypoints.</p>}
             <div className="cp-cmds">
               <button type="button" className="btn" aria-pressed={clickMode === 'patrol'}
@@ -1127,14 +1126,13 @@ export default function NavigationPage({
               <button type="button" className="btn" disabled={!patrol.length || patrolPending}
                 onClick={() => { setPatrol((old) => old.slice(0, -1)); setPatrolDirty(true); }}>Undo waypoint</button>
               <button type="button" className="btn" disabled={!patrolDirty || patrolPending}
-                onClick={() => patrolAction('save')}>Save drawn patrol</button>
-              <button type="button" className="btn primary" disabled={!motionReady || patrolPending || patrolDirty || !patrol.length ||
+                onClick={() => patrolAction('save')}>Save patrol</button>
+              <button type="button" className="btn primary" disabled={!motionReady || patrolPending || patrolDirty || !patrol.length || automation?.state === 'waiting_patrol' ||
                   !Number.isInteger(patrolLaps) || patrolLaps < 1 || patrolLaps > 10 || patrol.length * patrolLaps > 50}
-                onClick={() => patrolAction('start')}>Start drawn patrol</button>
-              <button type="button" className="btn danger" disabled={!automation?.goal || !['driving', 'stop_unconfirmed'].includes(automation.state)}
+                onClick={() => patrolAction('start')}>{patrolStartTime ? 'Schedule patrol' : 'Start patrol'}</button>
+              <button type="button" className="btn danger" disabled={!['driving', 'stop_unconfirmed', 'waiting_patrol'].includes(automation?.state)}
                 onClick={() => api('/api/navigation/cancel', { method: 'POST', body: '{}' }).catch((error) => onError?.(error.message))}>Cancel motion</button>
             </div>
-            {clickMode === 'patrol' && <p>{TOOL_HINT.patrol}</p>}
           </details>
           <RouteControls ready={motionReady} locations={locations} mapName={mapName}
             task={automation} onTask={setAutomation} onError={onError} />
@@ -1202,8 +1200,8 @@ export default function NavigationPage({
             )}
             <p className="cp-hint">
               {dock
-                ? 'Dock drives to the dock and lines up on its own. Undock before sending the robot anywhere.'
-                : 'Mark where the dock is on the map to enable Dock.'}
+                ? 'Undock before driving.'
+                : 'Set the dock position first.'}
             </p>
 
             <div className="cp-cmds cp-cmds--split">
@@ -1221,7 +1219,7 @@ export default function NavigationPage({
                 title="Click-drag on the map where the dock stands."
                 onClick={startPlaceDock}
               >
-                {dock ? 'Move dock' : '＋ Mark dock'}
+                {dock ? 'Move dock' : 'Mark dock'}
               </button>
             </div>
             {dock?.source === 'map' && !findOpen && !placingDock && (
@@ -1239,7 +1237,7 @@ export default function NavigationPage({
                 {discovery?.found ? (
                   <>
                     <p className="cp-hint">
-                      Found the dock — it is shown on the map. Keep it as this map&apos;s dock?
+                      Save this dock position?
                     </p>
                     <div className="cp-form__actions">
                       <button type="button" className="btn primary" onClick={keepFoundDock}>
@@ -1311,14 +1309,14 @@ export default function NavigationPage({
               </div>
             )}
             {dock?.source === 'discovered' && !placingDock && (
-              <p className="cp-hint">Found by discover_dock. Move it to save it with this map.</p>
+              <p className="cp-hint">Detected dock. Adjust the position to save it.</p>
             )}
             {placingDock && (
               <div className="cp-form">
                 <p className="cp-hint">
                   {pendingDock
-                    ? 'Adjust by click-dragging again, then Save.'
-                    : 'Click on the map where the dock stands, then drag out from the wall, the way the dock faces.'}
+                    ? 'Drag to adjust before saving.'
+                    : 'Drag from the dock toward the direction it faces.'}
                 </p>
                 <div className="cp-form__actions">
                   <button type="button" className="btn primary" disabled={!pendingDock} onClick={saveDock}>
@@ -1335,7 +1333,7 @@ export default function NavigationPage({
               <h3 className="cp-sect__title">Places</h3>
               <span className="cp-sect__count">{locations.length} saved</span>
             </div>
-            <p className="cp-hint">Click a place to send the robot there.</p>
+            <p className="cp-hint">Selecting a place starts movement.</p>
             <div className="cp-cmds cp-cmds--split">
               <button
                 type="button"
@@ -1343,7 +1341,7 @@ export default function NavigationPage({
                 title="Save where the robot is standing right now."
                 onClick={openRobotForm}
               >
-                ＋ Robot&apos;s spot
+                Save current position
               </button>
               <button
                 type="button"
@@ -1351,13 +1349,13 @@ export default function NavigationPage({
                 title="Pick a spot on the map and save it."
                 onClick={startPlaceOnMap}
               >
-                ＋ Place on map
+                Place on map
               </button>
             </div>
 
             {robotFormOpen && (
               <div className="cp-form">
-                <label className="cp-form__label" htmlFor="cp-robot-name">Name this place</label>
+                <label className="cp-form__label" htmlFor="cp-robot-name">Place name</label>
                 <input
                   id="cp-robot-name"
                   autoFocus
@@ -1380,10 +1378,10 @@ export default function NavigationPage({
               <div className="cp-form">
                 <p className="cp-hint">
                   {pendingLocation
-                    ? 'Adjust by click-dragging again, then name it and Save.'
-                    : 'Click-drag on the map to drop the place and set its facing.'}
+                    ? 'Drag to adjust the position.'
+                    : 'Drag to set the position and heading.'}
                 </p>
-                <label className="cp-form__label" htmlFor="cp-place-name">Name this place</label>
+                <label className="cp-form__label" htmlFor="cp-place-name">Place name</label>
                 <input
                   id="cp-place-name"
                   autoFocus
@@ -1407,7 +1405,7 @@ export default function NavigationPage({
 
             <div className="goto-list">
               {locations.length === 0 && (
-                <p className="cp-empty">No places yet. Send the robot somewhere, then save the spot.</p>
+                <p className="cp-empty">No saved places</p>
               )}
               {locations.map((loc) => (
                 <div key={loc.id} className="goto-item">
@@ -1418,7 +1416,7 @@ export default function NavigationPage({
                     onClick={() => sendGoal({ x: loc.x, y: loc.y, yaw: loc.yaw })}
                     title={`Send robot to ${loc.name}`}
                   >
-                    <span className="goto-item__icon" aria-hidden="true">▶</span>
+                    <span className="goto-item__icon" aria-hidden="true"><Play size={14} /></span>
                     <span className="goto-item__name">{loc.name}</span>
                   </button>
                   <button
@@ -1440,7 +1438,6 @@ export default function NavigationPage({
               <span className="cp-sect__title">Layers</span>
               <span className="cp-sect__count">{shownLayers} of {LAYERS.length} shown</span>
             </summary>
-            <p className="cp-hint">Only changes what you see. Nothing is sent to the robot.</p>
             <div className="cp-layers__list">
               {LAYERS.map((l) => (
                 <label key={l.key} title={l.title}>
@@ -1527,22 +1524,11 @@ export default function NavigationPage({
               >
                 ×
               </button>
-              <h3 className="pose-card__title">Tell the robot where it is</h3>
-              <p className="pose-card__body">
-                The map and the real robot are not linked yet. To connect them:
-              </p>
-              <ol className="pose-card__steps">
-                <li>Press the button below</li>
-                <li>Click the map where the robot really stands</li>
-                <li>Drag toward where it faces, then release</li>
-              </ol>
+              <h3 className="pose-card__title">Locate Stretch on the map</h3>
+              <p className="pose-card__body">Choose Set pose, then drag from the robot position in the direction it faces.</p>
               <button type="button" className="btn primary" onClick={() => selectClickMode('initial')}>
                 Set pose
               </button>
-              <p className="pose-card__later">
-                Later, if the robot ever looks lost, use <b>Set pose</b> under “Map tools” in the
-                left panel.
-              </p>
             </div>
           ))}
       </div>

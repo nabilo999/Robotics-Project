@@ -185,6 +185,9 @@ class Monitoring:
             with self.runstop_lock:
                 self._check_generation(generation)
                 self.robot.runstop(False)
+                if mode == "teleoperate" and hasattr(self.robot, "confirm_teleop_enable"):
+                    self._check_generation(generation)
+                    self.robot.confirm_teleop_enable()
                 with self.lock:
                     if generation != self.stop_generation:
                         raise RuntimeError("Emergency Stop interrupted enabling controls.")

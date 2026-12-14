@@ -1139,7 +1139,7 @@ export default function MapViewer({
           onClick={recenter}
           title="Fit the whole map in the window"
         >
-          ⌖ Recenter
+          Recenter
         </button>
       )}
     </>

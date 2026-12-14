@@ -60,9 +60,10 @@ done
 
 backend_pid=
 ui_pid=
+chat_pid=
 cleanup() {
   trap - EXIT
-  for pid in "$ui_pid" "$backend_pid"; do
+  for pid in "$ui_pid" "$backend_pid" "$chat_pid"; do
     [[ -z "$pid" ]] || kill -TERM "$pid" 2>/dev/null || true
   done
   wait 2>/dev/null || true
@@ -84,6 +85,13 @@ fi
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-2}"
 export MKL_NUM_THREADS="${MKL_NUM_THREADS:-2}"
 export VITE_LOCAL_STRETCH=1
+export STRETCH_CHAT_MODEL="${STRETCH_CHAT_MODEL-$(cat chat-model.txt)}"
+if [[ "$STRETCH_CHAT_MODEL" == off ]]; then
+  unset STRETCH_CHAT_MODEL
+elif [[ -n "$STRETCH_CHAT_MODEL" ]]; then
+  bash ensure-chat.sh &
+  chat_pid=$!
+fi
 managed_unit=stretch-monitor-teleop.service
 if [[ -z "$teleop_unit" ]] &&
    [[ "$(systemctl --user show -p LoadState --value "$managed_unit" 2>/dev/null)" == loaded ]]; then

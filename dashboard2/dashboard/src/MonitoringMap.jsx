@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Map as MapIcon, Radar } from "lucide-react";
 import MapImage from "./MapImage";
+import { api } from "./vendor/nav/api";
 import MapViewer from "./vendor/nav/components/MapViewer";
 import { useRosTopic } from "./vendor/nav/hooks/useRosTopic";
 import { useSavedMapGrid } from "./vendor/nav/hooks/useSavedMapGrid";
@@ -9,7 +10,23 @@ import {
   tfBufferToMessage, updateTfBuffer,
 } from "./vendor/nav/utils/tf";
 
-export default function MonitoringMap({ saved, rosURL, live, peerMap, peerPose }) {
+export default function MonitoringMap({ saved, onChooseMap, rosURL, live, peerMap, peerPose, observations = [] }) {
+  const [landmarks, setLandmarks] = useState([]);
+  useEffect(() => {
+    setLandmarks([]);
+    if (!saved) return undefined;
+    const controller = new AbortController();
+    const update = () => api(`/api/maps/${encodeURIComponent(saved)}/landmarks`, { signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted) setLandmarks(result.landmarks || []); })
+      .catch(() => {});
+    update();
+    const timer = setInterval(update, 3000);
+    return () => { clearInterval(timer); controller.abort(); };
+  }, [saved]);
+  const detections = useMemo(() => [
+    ...landmarks.map((item) => ({ ...item, kind: "landmark", map_xy: [item.x, item.y] })),
+    ...(live ? observations : []),
+  ], [landmarks, observations, live]);
   const tfBuffer = useRef(new Map());
   const { grid: savedGrid } = useSavedMapGrid(saved, live);
   const [clock, setClock] = useState(Date.now);
@@ -73,16 +90,23 @@ export default function MonitoringMap({ saved, rosURL, live, peerMap, peerPose }
 
   return (
     <section className="monitor-card monitor-map">
-      <h2>LiDAR &amp; Localization</h2>
+      <h2>LiDAR map</h2>
       <div className="monitor-feed monitor-map-feed">
         {grid ? (
-          <MapViewer grid={grid} scanPoints={points} robotPose={pose} showDock={false} />
+          <MapViewer grid={grid} scanPoints={points} robotPose={pose} detections={detections} showDock={false} />
         ) : saved ? (
           <MapImage name={saved} />
         ) : (
-          <div className="monitor-empty"><MapIcon size={26} aria-hidden="true" />No map loaded</div>
+          <div className="monitor-empty">
+            <MapIcon size={26} aria-hidden="true" />
+            {onChooseMap ? <button type="button" className="secondary" onClick={onChooseMap}>Choose map</button> : "No map loaded"}
+          </div>
         )}
       </div>
+      {(grid || saved) && <div className="monitor-map-selection">
+        {saved && <strong>{saved}</strong>}
+        {onChooseMap && <button type="button" className="secondary" onClick={onChooseMap}>Choose map</button>}
+      </div>}
       <div className="monitor-map-status">
         <Radar size={14} aria-hidden="true" />
         {freshScan ? "LiDAR live" : "LiDAR unavailable"} · {pose ? "Localized" : "No live position"}

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Stretch 4 controller test</title>
+  <style>
+    body {font:16px/1.5 system-ui; color:#153250; background:#f5f8fc; margin:8vh auto; max-width:42rem; padding:1rem}
+    output {display:block; padding:1rem; background:#fff; border:1px solid #bfd1e4; border-radius:10px; overflow-wrap:anywhere}
+    a {color:#175aa4}
+  </style>
+</head>
+<body>
+  <a href="/">Connected simulation</a>
+  <h1>Stretch 4 controller test</h1>
+  <p>Offline only. Press a button, release all controls, then hold LT.</p>
+  <p id="device"></p>
+  <output>Stopped</output>
+  <p>Left stick drives. LB and RB turn. D-pad controls lift and arm. Right stick controls wrist. RT with a bumper rolls the wrist. A closes and B opens.</p>
+  <script type="module">
+    import {makeStretchReader} from "../src/stretchPad.js";
+    const read = makeStretchReader();
+    const output = document.querySelector("output");
+    const device = document.querySelector("#device");
+    function reset() { read(null,false); output.value = "Stopped"; }
+    function poll() {
+      try {
+        const pad = Array.from(navigator.getGamepads()).find(p => p?.connected && p.mapping === "standard");
+        const result = read(pad,document.hasFocus() && !document.hidden);
+        const label = pad?.id || "Waiting for a standard gamepad";
+        if (device.textContent !== label) device.textContent = label;
+        const text = !result ? "Stopped" : result[0] === "base"
+          ? "Forward " + result[1].toFixed(3) + " m/s, left " + result[2].toFixed(3) + " m/s, yaw " + result[3].toFixed(3) + " rad/s"
+          : result[0] + "  " + result[1].toFixed(3);
+        if (output.value !== text) output.value = text;
+        requestAnimationFrame(poll);
+      } catch { reset(); device.textContent = "Gamepad API unavailable in this browser"; }
+    }
+    window.addEventListener("blur",reset);
+    window.addEventListener("gamepaddisconnected",reset);
+    document.addEventListener("visibilitychange",reset);
+    poll();
+  </script>
+</body>
+</html>
