@@ -34,6 +34,9 @@ export default function QuipMode() {
       {settings && <form onSubmit={save} style={{display: "grid", gap: 12}}>
         <label><input type="checkbox" checked={settings.enabled}
           onChange={e => setSettings({...settings, enabled: e.target.checked})}/> Enable Quip Mode</label>
+        <label><input type="checkbox" checked={settings.courtesy}
+          onChange={e => setSettings({...settings, courtesy: e.target.checked})}/> Ask for space when a person blocks the route</label>
+        <small>Requires calibrated stereo person detection. Waits at least 4.5 seconds and allows one request every 45 seconds.</small>
         {Object.entries({frequency: ["Quip Frequency", "s"], distance: ["Minimum Travel Distance", "m"]}).map(([key, [label, unit]]) =>
           <label key={key}>{label} · {settings[key]} {unit}{key === "frequency" && " between attempts"}
             <input type="range" min={policy[key].min} max={policy[key].max} value={settings[key]}

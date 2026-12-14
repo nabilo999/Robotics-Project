@@ -30,13 +30,26 @@ function drawRectifiedFrame(canvas, frame) {
   return true;
 }
 
-function RosCamera({ rosbridgeUrl, camera, grid, observations }) {
+async function decodeCameraImage(blob) {
+  if (typeof createImageBitmap === 'function') return createImageBitmap(blob);
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return image;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function RosCamera({ rosbridgeUrl, camera, grid, observations, gripFrame }) {
   const [painted, setPainted] = useState(null);
   const canvasRef = useRef(null);
   const staleTimer = useRef(null);
   const raw = camera.message_type === 'sensor_msgs/Image';
   const { data: frame, error } = useRosTopic(rosbridgeUrl, camera.topic, camera.message_type || 'sensor_msgs/CompressedImage', {
-    serverThrottleMs: raw ? 200 : grid ? 125 : 65,
+    serverThrottleMs: raw ? 200 : grid ? 100 : 45,
     compression: 'cbor',
     maxResubscribes: 30,
   });
@@ -57,9 +70,13 @@ function RosCamera({ rosbridgeUrl, camera, grid, observations }) {
     decoder.busy = true;
     async function paint() {
       while (decoder.latest && !decoder.closed) {
+        // Coalesce incoming frames to the display refresh rate. Decode only the newest.
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        if (decoder.closed) break;
         const current = decoder.latest;
         decoder.latest = null;
         const canvas = canvasRef.current;
+        let image;
         try {
           if (raw) {
             if (!drawRectifiedFrame(canvas, current)) continue;
@@ -68,14 +85,7 @@ function RosCamera({ rosbridgeUrl, camera, grid, observations }) {
               ? Uint8Array.from(atob(current.data), (character) => character.charCodeAt(0))
               : new Uint8Array(current.data);
             const mime = (current.format || '').includes('png') ? 'image/png' : 'image/jpeg';
-            const url = URL.createObjectURL(new Blob([data], { type: mime }));
-            const image = new Image();
-            try {
-              image.src = url;
-              await image.decode();
-            } finally {
-              URL.revokeObjectURL(url);
-            }
+            image = await decodeCameraImage(new Blob([data], { type: mime }));
             if (decoder.closed) break;
             const rotation = (camera.rotate_deg || 0) * Math.PI / 180;
             const sideways = Math.abs(camera.rotate_deg || 0) % 180 === 90;
@@ -89,11 +99,14 @@ function RosCamera({ rosbridgeUrl, camera, grid, observations }) {
             ctx.drawImage(image, -image.width / 2, -image.height / 2);
 
           }
+          gripFrame?.();
           setPainted({ width: canvas.width, height: canvas.height, stamp: cameraFrameStamp(current.header) });
           clearTimeout(staleTimer.current);
           staleTimer.current = setTimeout(() => setPainted(null), 2500);
         } catch {
           // A malformed frame must never stall the latest-frame queue.
+        } finally {
+          image?.close?.();
         }
       }
       decoder.busy = false;
@@ -112,8 +125,9 @@ function RosCamera({ rosbridgeUrl, camera, grid, observations }) {
   );
 }
 
-export function TeleoperationCameraGrid({ rosbridgeUrl }) {
+export function TeleoperationCameraGrid({ rosbridgeUrl, observations, gripFrame }) {
   const [status, setStatus] = useState(null);
+  const [view, select] = useCameraView('teleoperate', 'right_head');
   const [error, setError] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -125,8 +139,15 @@ export function TeleoperationCameraGrid({ rosbridgeUrl }) {
   if (!status) return <p role="status">{error ? 'Camera list unavailable.' : 'Loading cameras…'}</p>;
 
   // The managed Web Teleoperation service owns these devices and already publishes the raw feeds.
-  return <CameraTiles cameras={status.streams || []} selected="all"
-    renderCamera={(camera) => <RosCamera rosbridgeUrl={rosbridgeUrl} camera={camera} grid />} />;
+  const cameras = (status.streams || []).filter(camera => !gripFrame || camera.id.endsWith('_gripper'));
+  if (!cameras.length) return <p role="status">Gripper cameras unavailable.</p>;
+  const selected = view === 'all' || cameras.some(({ id }) => id === view) ? view : 'all';
+  return <>
+    <CameraPicker cameras={cameras} selected={selected} onSelect={select} />
+    <CameraTiles cameras={cameras} selected={selected}
+      renderCamera={(camera, compact) => <RosCamera rosbridgeUrl={rosbridgeUrl} camera={camera}
+        grid={compact} observations={observations} gripFrame={gripFrame} />} />
+  </>;
 }
 
 export default function CameraPanel({ rosbridgeUrl, onError, observations = [] }) {

@@ -42,6 +42,7 @@ class Robot:
             runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
             self.owner_file = runtime / "stretch-dashboard-teleop.owner"
         self.teleop_started = False
+        self.teleop_health = (0, False)
         self.localization_map = None
         self.handoff_pose = None
         self.on_runstop = None
@@ -144,12 +145,36 @@ class Robot:
             state = "engagement" if engaged else "release"
             raise RuntimeError(f"Stretch did not confirm Runstop {state}" + (f" ({cause})." if cause else "."))
 
+    def confirm_teleop_enable(self):
+        # Called only for a successful operator Enable controls request.
+        # Wait for the ROS subscriber to corroborate the body server release.
+        telemetry = self.app.state.automation.robot
+        if self.localization_map and telemetry.node is not None:
+            deadline = monotonic() + 1.0
+            while telemetry.runstop is not False and monotonic() < deadline:
+                sleep(0.025)
+            if telemetry.runstop is False and self.source() == "teleoperate":
+                telemetry.acknowledge_runstop()
+
     def _teleop_unit(self, command, timeout):
         return subprocess.run(["systemctl", "--user", command, self.teleop_unit],
                               timeout=timeout, capture_output=True, text=True)
 
     def _unit_state(self):
         return self._teleop_unit("is-active", 5).stdout.strip()
+
+    def perception_context(self):
+        if not self.teleop_started:
+            return None
+        # Bound systemd queries across the independent camera workers.
+        checked, active = self.teleop_health
+        if monotonic() - checked >= 0.5:
+            try:
+                active = self._unit_state() == "active"
+            except (OSError, subprocess.TimeoutExpired):
+                active = False
+            self.teleop_health = monotonic(), active
+        return ("teleoperate", self.localization_map) if active and self.teleop_started else None
 
     def source(self):
         nav = self.pm.active_mode
@@ -248,6 +273,11 @@ class Robot:
         self.handoff_pose = (self.localization_map, (p.x, p.y, yaw))
 
     def stop_source(self, source):
+        if source == "teleoperate":
+            mapper = self.app.state.teleop_mapper
+            mapper.finish(True)
+            if mapper.thread is not None:
+                mapper.thread.join(timeout=5)
         self._save_handoff_pose()
         self.localization_map = None
         if source == "patrol":
@@ -303,6 +333,7 @@ class Robot:
                 pending = self.owner_file.with_suffix(f".owner.{os.getpid()}")
                 pending.write_text(f"{os.getpid()} {start}\n")
                 pending.replace(self.owner_file)
+            self.teleop_health = (0, False)
             self.teleop_started = True
             try:
                 result = self._teleop_unit("start", 130)
@@ -316,6 +347,9 @@ class Robot:
                     command.append("initial_pose:=" + " ".join(map(str, seed)))
                 self.pm.start("teleoperate:localization", command)
                 self.localization_map = map_name
+                if map_name:
+                    self.app.state.automation.robot.start()
+                    self.app.state.teleop_mapper.start(map_name)
             except Exception:
                 self.stop_source("teleoperate")
                 raise
@@ -429,6 +463,17 @@ def main():
                      robot_link=RobotLink(processes, config, connected=False))
     robot = Robot(app, args.teleop_unit,
                   managed_teleop=(args.teleop_unit == "stretch-monitor-teleop.service" and unit_type == "notify"))
+    from stretch4_nav_webapp.patrol_mapping import PatrolMap
+    automation = app.state.automation
+    def teleop_sample():
+        status = monitor.snapshot()
+        if (status["mode"] != "teleoperate" or status["phase"] != "ready" or status["stopped"]
+                or robot.perception_context() is None or monotonic() - robot.localization_at >= 3):
+            return None
+        return automation.robot.patrol_sample(teleoperate=True)
+
+    app.state.teleop_mapper = PatrolMap(app.state.maps_dir, teleop_sample, automation.lock)
+    app.state.teleop_context = robot.perception_context
     monitor = Monitoring(robot)
     robot.on_runstop = monitor.observe_runstop
     register_monitoring(app, monitor)

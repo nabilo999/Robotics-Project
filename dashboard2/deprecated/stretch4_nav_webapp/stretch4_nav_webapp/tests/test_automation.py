@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -76,6 +77,61 @@ def reply(status, code=None, message=None):
     if message is not None:
         result.error_msg = message
     return action_result(SimpleNamespace(status=status, result=result))
+
+
+def test_loop_requires_reconfirmed_readiness_and_can_cancel_between_rounds(controller):
+    auto, robot, *_ = controller
+    wall = datetime(2026, 12, 12, 9, tzinfo=timezone.utc)
+    auto.wall_clock = lambda: wall
+    auto.start_navigation("route", "Lab", [{"x": 0, "y": 0}], loop=True)
+    robot.goals[-1].response = reply(4)
+    auto.tick()
+    assert auto.busy and auto.status()["state"] == "waiting_patrol"
+    assert robot.goals[-1].stopped
+    wall += timedelta(seconds=4)
+    auto.tick()
+    assert len(robot.goals) == 2
+    robot.goals[-1].response = reply(4)
+    auto.tick()
+    auto.cancel()
+    wall += timedelta(seconds=4)
+    auto.tick()
+    assert len(robot.goals) == 2 and auto.status()["state"] == "cancelled"
+
+
+def test_daily_patrol_starts_once_and_disarms_for_runstop(controller):
+    auto, robot, *_ = controller
+    wall = datetime(2026, 12, 12, 8, 59, tzinfo=timezone.utc)
+    auto.wall_clock = lambda: wall
+    status = auto.start_navigation("route", "Lab", [{"x": 0, "y": 0}], start_at="09:00", daily=True)
+    assert status["state"] == "waiting_patrol"
+    auto.tick()
+    assert not robot.goals
+    wall += timedelta(minutes=1)
+    auto.tick()
+    robot.goals[-1].response = reply(4)
+    auto.tick()
+    assert auto.status()["next_start"] == "2026-12-13T09:00:00+00:00"
+    robot.reason = "Runstop was engaged."
+    auto.tick()
+    robot.reason = None
+    wall += timedelta(days=1)
+    auto.tick()
+    assert len(robot.goals) == 1 and auto.status()["state"] == "failed"
+
+
+def test_unconfirmed_scheduled_start_remains_locked(controller):
+    from stretch4_nav_webapp.automation import MotionUnconfirmed
+    auto, robot, *_ = controller
+    wall = datetime(2026, 12, 12, 8, 59, tzinfo=timezone.utc)
+    auto.wall_clock = lambda: wall
+    auto.start_navigation("route", "Lab", [{"x": 0, "y": 0}], start_at="09:00")
+    robot.send = MagicMock(side_effect=MotionUnconfirmed("Unknown action state"))
+    wall += timedelta(minutes=1)
+    auto.tick()
+    assert auto.busy and auto.status()["state"] == "stop_unconfirmed"
+    auto.tick()
+    robot.send.assert_called_once()
 
 
 def test_turn_then_forward_progress_reaches_target(controller):

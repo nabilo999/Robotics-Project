@@ -100,6 +100,7 @@ class RosAutomation:
         self.lease = 0
         self.odom = (0, math.inf, math.inf)
         self.quip_odometry = None
+        self.quip_path = None
         self.scan = 0
         self.latest_scan = None
         self.map = (0, None)
@@ -126,7 +127,7 @@ class RosAutomation:
         from lifecycle_msgs.srv import GetState
         from nav2_msgs.action import ComputePathToPose, NavigateToPose
         from nav2_msgs.msg import CostmapFilterInfo
-        from nav_msgs.msg import OccupancyGrid, Odometry
+        from nav_msgs.msg import OccupancyGrid, Odometry, Path as NavPath
         from rcl_interfaces.msg import Log
         from rcl_interfaces.srv import GetParameters, SetParametersAtomically
         from rclpy.action import ActionClient
@@ -172,6 +173,7 @@ class RosAutomation:
         self.mask_info = None
         self.node.create_subscription(CostmapFilterInfo, "/auto_keepout_info",
                                       lambda msg: setattr(self, "mask_info", msg), latched)
+        self.node.create_subscription(NavPath, "/plan", self._quip_plan, qos_profile_sensor_data)
         self.node.create_subscription(Odometry, "/wheel_odom", self._odom, qos_profile_sensor_data)
         self.node.create_subscription(Log, "/rosout", self._nav_log, qos_profile_sensor_data)
         self.node.create_subscription(Bool, "/is_runstopped", self._runstop, latched)
@@ -262,13 +264,14 @@ class RosAutomation:
                 if transform is not None:
                     self.clearance_scan = self.scan, nearest_return(msg, transform)
 
-    def patrol_sample(self):
+    def patrol_sample(self, teleoperate=False):
         from rclpy.time import Time
         from tf2_ros import TransformException
 
         scan, (_, grid) = self.latest_scan, self.map
-        if (scan is None or grid is None or self.active_mode() != "navigation" or self.runstop is not False
-                or self.runstop_latched or self.gamepad_running or self.driver_mode != "navigation"
+        if (scan is None or grid is None or (not teleoperate and self.active_mode() != "navigation") or self.runstop is not False
+                or self.runstop_latched or (not teleoperate and self.gamepad_running)
+                or (not teleoperate and self.driver_mode != "navigation")
                 or time.monotonic() - self.odom[0] > 0.7 or not self._valid_stamp(scan.header, 1.0)):
             return None
         try:
@@ -347,6 +350,11 @@ class RosAutomation:
 
     def _map(self, msg):
         self.map = (time.monotonic(), msg)
+
+    def _quip_plan(self, msg):
+        self.quip_path = None
+        if msg.header.frame_id == "map" and self._valid_stamp(msg.header, 2.0):
+            self.quip_path = time.monotonic(), [(p.pose.position.x, p.pose.position.y) for p in msg.poses]
 
     def _odom(self, msg):
         if self._valid_stamp(msg.header, 0.5):

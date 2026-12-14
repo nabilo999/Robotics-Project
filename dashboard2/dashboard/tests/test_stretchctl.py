@@ -29,6 +29,14 @@ class StretchCtlTest(unittest.TestCase):
                    {"source": "head_stereo"})
         self.check(["detect", "stop"], "perception/stop", "POST", {})
 
+    def test_drawn_patrol_schedule_and_loop(self):
+        self.check(["route", "start-drawn", "lab", "--loop"], "navigation/patrol", "POST",
+                   {"map_name": "lab", "laps": 1, "loop": True})
+        self.check(["route", "start-drawn", "lab", "--laps", "2", "--start-at", "09:00",
+                    "--zone", "America/New_York", "--daily"], "navigation/patrol", "POST",
+                   {"map_name": "lab", "laps": 2, "start_at": "09:00",
+                    "zone": "America/New_York", "daily": True})
+
     def test_clearance_uses_shared_robot_settings(self):
         self.check(["clearance", "show"], "navigation/clearance")
         self.check(["clearance", "set", "--person", "0.8", "--robot", "0.6"],

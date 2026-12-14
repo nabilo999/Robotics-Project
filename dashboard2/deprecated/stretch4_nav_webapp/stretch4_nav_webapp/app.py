@@ -62,6 +62,7 @@ from stretch4_nav_webapp.nav_actions import (
     set_initial_pose,
     undock_robot,
 )
+from stretch4_nav_webapp.patrol_audio import blocking_person
 from stretch4_nav_webapp.paths import default_maps_dir, occupancy_yaml
 from stretch4_nav_webapp.process_manager import (
     ProcessManager,
@@ -289,6 +290,10 @@ class PatrolStartBody(BaseModel):
     map_name: str
     laps: int = Field(1, ge=1, le=10)
     maintain_map: bool = True
+    loop: bool = False
+    start_at: str | None = Field(None, pattern=r"^[0-9]{2}:[0-9]{2}$")
+    zone: str = Field("UTC", max_length=64)
+    daily: bool = False
 
 
 class ClearanceBody(BaseModel):
@@ -406,6 +411,9 @@ def create_app(
     app.state.automation = automation
 
     def _perception_context():
+        teleop = getattr(app.state, "teleop_context", lambda: None)()
+        if link.connected and teleop is not None:
+            return teleop
         if link.connected and pm.active_mode in ROBOT_MODES:
             return pm.active_mode, ctx.extras.get("nav_map_name") if pm.active_mode == "navigation" else None
         return None
@@ -424,9 +432,19 @@ def create_app(
                     or time.monotonic() - odometry[0] >= 0.5):
                 return {"active": False}
             _, x, y = odometry
-        labels = {item.get("label") for item in perception.status(private=False)["observations"]}
+            plan = robot.quip_path
+            goal_id = (automation.job.get("goal") or {}).get("id")
+            _, speed, turn = robot.odom
+        observations = perception.status(private=False)["observations"]
+        labels = {item.get("label") for item in observations}
         events = [event for label, event in (("person", "human"), ("chair", "chair")) if label in labels]
-        return {"active": True, "x": x, "y": y, "events": events}
+        context = {"active": True, "x": x, "y": y, "events": events}
+        if (goal_id and plan and time.monotonic() - plan[0] < 2.5
+                and speed < 0.025 and abs(turn) < 0.06 and "person" in labels):
+            stamp = blocking_person(observations, plan[1], robot.position())
+            if stamp:
+                context.update(blocked_at=stamp, goal_id=goal_id)
+        return context
 
     def shutdown_automation():
         robot.disarm()
@@ -1210,7 +1228,8 @@ def create_app(
             raise HTTPException(422, "A patrol may visit up to 50 waypoints across all laps.")
         stops = [dict(point.model_dump(), name=f"Lap {lap} · waypoint {index}")
                  for lap in range(1, body.laps + 1) for index, point in enumerate(waypoints, 1)]
-        return _auto_request(automation.start_navigation, "route", name, stops, body.maintain_map)
+        return _auto_request(automation.start_navigation, "route", name, stops, body.maintain_map,
+                             body.loop, body.start_at, body.zone, body.daily)
 
     @app.get("/api/maps/{name}/locations")
     def get_locations(name: str):

@@ -74,7 +74,8 @@ export function soundboardPlugin(apiPort) {
             ([key, v]) => Number.isInteger(v) && v >= policy[key].min && v <= policy[key].max))
             return reply(400, {error: "Invalid Quip Mode settings."});
           ++settingsGeneration;
-          scheduler.settings = {enabled: enabled === "true", frequency, distance};
+          scheduler.settings = {enabled: enabled === "true", frequency, distance,
+            courtesy: url.searchParams.get("courtesy") !== "false"};
           scheduler.reset();
           if (!scheduler.settings.enabled && player?.automatic) player.child.kill();
           return reply(200, scheduler.settings);

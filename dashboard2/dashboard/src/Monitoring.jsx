@@ -8,7 +8,7 @@ import Manual from "./Manual";
 import { manualOrigin } from "./connection";
 import MonitoringMap from "./MonitoringMap";
 import CameraPanel from "./vendor/nav/components/CameraPanel";
-import { DetectionList, usePerception } from "./vendor/nav/components/PerceptionControls";
+import PerceptionControls, { DetectionList, DetectionPopups, usePerception } from "./vendor/nav/components/PerceptionControls";
 import { api } from "./vendor/nav/api";
 import { useRosTopic } from "./vendor/nav/hooks/useRosTopic";
 import "./monitoring.css";
@@ -101,7 +101,9 @@ export default function Monitoring({
     ? "Operator connected. Enable controls to drive."
     : supervisor?.detail;
   const liveNav = navEnabled && !usingPeer && active === "navigation";
-  const [perception] = usePerception(liveNav);
+  const teleopPerception = !demo && managed && mode === "teleoperate" && !switching && !resetting;
+  const [perception, setPerception] = usePerception(liveNav || teleopPerception);
+  const [showDetectionOverlay, setShowDetectionOverlay] = useState(true);
   const alerts = demo ? (previewAlerts ? DEMO_ALERTS : []) : (perception?.observations || []).filter(
     (item) => item.kind === "weapon" || ["barred", "review"].includes(item.room_access),
   );
@@ -258,14 +260,16 @@ export default function Monitoring({
           onStatus={onStatus} onConnectionError={onConnectionError}
           onMap={setPeerMap} onPose={setPeerPose}
           sampleDetections={demo && previewAlerts ? DEMO_BOXES : null}
+          liveObservations={showDetectionOverlay ? perception?.observations : []}
           camera={!usingPeer && navEnabled ? (
             <div className="camera monitor-feed monitor-nav-camera">
-              <CameraPanel rosbridgeUrl={rosURL} onError={onError} observations={perception?.observations} />
+              <CameraPanel rosbridgeUrl={rosURL} onError={onError} observations={showDetectionOverlay ? perception?.observations : []} />
             </div>
           ) : undefined}
         />
         <MonitoringMap key={`${mode}:${saved}`} saved={saved} rosURL={rosURL} live={liveMap}
-          peerMap={link ? peerMap : null} peerPose={link ? peerPose : null} />
+          peerMap={link ? peerMap : null} peerPose={link ? peerPose : null}
+          observations={showDetectionOverlay ? perception?.observations : []} />
         <section className="monitor-card monitor-other">
           <h2>Other Controls</h2>
           <div className="monitor-buttons">
@@ -277,7 +281,7 @@ export default function Monitoring({
               disabled={resetting || active === "mapping" || active === "auto_mapping"}>Reset modes</button>}
             <Soundboard />
           </div>
-          <LocalAssistant />
+          <LocalAssistant snapshot={{ state, battery, stopped, perception, demo }} navEnabled={navEnabled} />
           {(navEnabled || demo) && <OperatorConsole mapName={saved} />}
           {physicalStop != null && <p className="monitor-detail">{demo ? "Simulated" : "Physical"} Runstop {physicalStop ? "engaged" : "released"}</p>}
           {stopRequested && !stopped && <p className="monitor-detail" role="alert">{stopError ||
@@ -288,6 +292,9 @@ export default function Monitoring({
         </section>
         <section className="monitor-card monitor-alerts">
           <h2>Alerts</h2>
+          {(liveNav || teleopPerception) && <PerceptionControls result={perception} onResult={setPerception}
+            show={showDetectionOverlay} onShow={setShowDetectionOverlay} onError={onError} />}
+          <DetectionPopups observations={perception?.observations} />
           {demo && <button className="secondary" type="button" aria-pressed={previewAlerts}
             onClick={() => setPreviewAlerts(!previewAlerts)}>Preview alerts</button>}
           {demo && previewAlerts && <p>Simulated alerts</p>}

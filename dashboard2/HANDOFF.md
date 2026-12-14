@@ -1,12 +1,28 @@
 # Stretch Dashboard 2 handoff
 
-Updated December 10, 2026 after testing on Stretch.
+Updated December 12, 2026 after local tests. The last physical results below are from December 10.
 
 ## Highest priorities
 
 1. **Finish and test object, person, and face detection.** Verify fresh frames from the intended cameras, model loading, inference, and overlay alignment in both Patrol and Teleoperate. Test object and person detection with representative lab footage. Test face matching separately with consenting enrolled and unenrolled people, including an unknown face. For labels on the map, check calibrated depth, a current map transform, and the position of a known object. The two YOLO model files were tested for CPU inference on Stretch. Live general-object inference, face matching, and map labels still need end-to-end hardware tests.
 2. **Clean up the Dashboard 2 UI.** Start with Control and Mapping. Make the current mode, camera and operator connection, Runstop, and the next valid action easy to see. In mapping preflight, explain that Runstop must be released before stowing and make blocked or failed stows visible. Verify manual mapping, saved maps, Patrol, Teleoperate, and Reset modes in the browser. Measure camera delay and how long feeds take to recover after a mode switch.
 3. **Get sounds to start reliably.** Test a manual clip through **Control → Other Controls → Soundboard** after a fresh dashboard start. Then enable **Quip Mode** on a supervised Patrol and verify the first automatic clip starts on the robot speaker, manual playback takes priority, and automatic playback pauses when the route ends or Runstop engages. One manual clip played on Stretch and the scheduler passed automated tests. Automatic playback during a real patrol still needs verification.
+
+## Local changes awaiting robot checks
+
+- Follow the [update procedure](README.md#update-an-existing-robot). Check the Qwen cache and ask one local question after a cold boot. Verify that chat remains optional when offline.
+- Test the new camera overlays, label estimates, scheduled loops and blocking-person sound cues in the lab. Confirm the saved map rejects transient obstacles in both driving modes.
+- Pickup is a MuJoCo bench experiment plus a separate read-only camera check. Before physical automatic pickup, validate SG4 control and stop behavior, calibrate the camera to the fingers, measure depth and contact, and verify exclusive control and cancellation. The UI cleanup remains deferred.
+
+## Local validation on December 12
+
+Run from `dashboard2/dashboard` with the Navigation package on PYTHONPATH. These results measure fixtures. Recheck with actual cameras, speaker and arm on Stretch.
+
+- **Models** — `python tests/check_lab_models.py FIXTURE_DIR BUS_JPG YOLO11S_PT` uses frames.json and configured STRETCH_FACE_YUNET and STRETCH_FACE_SFACE paths. Four of four annotated faces overlapped at IoU ≥ 0.40, with no extra detections on five images. SFace matched a dimmed full-size copy, left the 44 px face unknown and rejected both versions of a different portrait. YOLO11s counted one bus and four people in the original, mirrored and dimmed sample. This small set cannot establish lab accuracy.
+- **ROS Jazzy** — `python3 tests/perception_loopback.py` used five 10 Hz JPEG publishers and a fixture detector. Each produced 31 observations in a three-second window. Median publish-to-observation delay was 52 ms and p95 was 98–101 ms. A simulated mode change recovered in 100 ms and a paused center stream in 201 ms, sampled at 100 ms intervals. This excludes browser display and real model inference.
+- **Map** — `python3 tests/stereo_loopback.py` passed with stereo depth at 1, 2 and 4 m within 2.5 cm of expected map coordinates. Four chair sightings persisted as one landmark. Person observations did not persist. Missing TF and mismatched timestamps yielded no position.
+- **Audio** — `SDL_AUDIODRIVER=dummy node --test tests/audio-loopback.test.mjs tests/stanley-quips.test.mjs` requires Node 22 and ffplay. A simulated active patrol triggered complete MP3 playback with a silent output. Four scheduler and interruption tests passed separately. Check audible output, Runstop and manual takeover on the robot.
+- **Pickup** — `python -m pytest -q tests/test_pickup.py` passed five checks with MuJoCo 3.3.7 under pytest, including three light-cup offsets, slip, unreachable target and read-only camera checks. No physical grasp was attempted.
 
 ## Verified on Stretch
 

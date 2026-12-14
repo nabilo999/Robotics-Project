@@ -1,5 +1,31 @@
 # Stretch 4 Dashboard 2
 
+## Update an existing robot
+
+Finish any patrol, park Stretch, and stop manual launchers first. Once this revision is published, run this once on the robot to get the new scripts. Install [Ollama for Linux](https://docs.ollama.com/linux) first if it is missing. Ollama hosts chat locally on Stretch. The first download requires internet.
+
+```bash
+cd ~/robotics-dashboard2/dashboard2
+systemctl --user stop stretch-project-dashboard2.service
+git switch dashboard2
+git pull --ff-only origin dashboard2
+ollama list
+bash setup-robot.sh
+bash install-chat-hook.sh
+ollama show qwen2.5:1.5b
+systemctl --user start stretch-project-dashboard2.service
+```
+
+The optional hook runs after a successful merge or fast-forward on dashboard2 in this trusted checkout. It leaves existing hooks alone. Git cannot install a hook just by pulling files. An already up-to-date pull does not fire the hook. The installer and launcher also check the cache independently. A failed download leaves the code in place. Retry with `bash dashboard/ensure-chat.sh`.
+
+For subsequent updates, use the wrapper to pull and refresh dependencies together. It also works without the hook.
+
+```bash
+cd ~/robotics-dashboard2/dashboard2
+systemctl --user stop stretch-project-dashboard2.service
+bash update-robot.sh && systemctl --user start stretch-project-dashboard2.service
+```
+
 ## Install and start
 
 Run these commands on Stretch's Ubuntu desktop. The installer expects Ubuntu 24.04, ROS 2 Jazzy, and Hello Robot's installed Stretch ROS workspace. For a robot that still needs its vendor workspace, use [Hello Robot's workspace setup](https://docs.hello-robot.com/stretch4_install/docs/ros_workspace). Use the commands below as the normal Stretch user. If `git` is missing, run `sudo apt update && sudo apt install git` before cloning.
@@ -21,7 +47,7 @@ export STRETCH_ROS_SETUP="$HOME/path-to-stretch-workspace/install/setup.bash"
 Run the installer with the options for your robot. Camera video is included with the base setup. Basic face detection needs OpenCV, Face ID uses YuNet and SFace, and the two object models need local weights.
 
 ```bash
-# Basic face detection only
+# YuNet face detection only
 bash setup-robot.sh --face-presence
 
 # Face ID and calibrated stereo
@@ -44,7 +70,7 @@ bash setup-robot.sh --face-id --general-models --audio \
   --weapon-bundle "$HOME/RoboticsFall2026_Model_v5.2_github"
 ```
 
-The installer verifies the two downloaded Face ID models, official YOLO11n and YOLO11s weights, and your v5.2 weights. The two general models cover the COCO classes and alternate between a smaller input for speed and a larger input for detail. To use your own trusted models with other classes, replace `--general-models` with `--object-model /path/to/primary.onnx --extra-object-model /path/to/secondary.pt`. Face detection, general objects, and weapon review run in separate latest-frame workers. The detection panel reports each worker's processing time. [YOLO11 model documentation](https://docs.ultralytics.com/models/yolo11/). Pass all the detection options you want to use together when changing the selection. Running `bash setup-robot.sh` with no options keeps your saved vision configuration. The launcher reads it automatically. The [YuNet license](https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/LICENSE) and [SFace license](https://github.com/opencv/opencv_zoo/blob/main/models/face_recognition_sface/LICENSE) apply to the downloaded models.
+For people, objects, face detection, and audio, run `bash setup-robot.sh --general-models --face-id --audio`. The installer checks the model hashes. General detection uses YOLO11s at 640 pixels, face detection uses YuNet, and face matching uses SFace. Re-run the installer with the desired options to upgrade an existing model configuration. To use your own trusted models with other classes, replace `--general-models` with `--object-model /path/to/primary.onnx --extra-object-model /path/to/secondary.pt`. Face detection, general objects, and weapon review run in separate latest-frame workers. The detection panel reports each worker's processing time. [YOLO11 model documentation](https://docs.ultralytics.com/models/yolo11/). Pass all the detection options you want to use together when changing the selection. Running `bash setup-robot.sh` with no options keeps your saved vision configuration. The launcher reads it automatically. The [YuNet license](https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/LICENSE) and [SFace license](https://github.com/opencv/opencv_zoo/blob/main/models/face_recognition_sface/LICENSE) apply to the downloaded models.
 
 ### Launch on Stretch
 
@@ -151,7 +177,20 @@ python3 dashboard/stretchctl.py route watch
 python3 dashboard/stretchctl.py route cancel
 ```
 
+### Schedule a drawn patrol
+
+Save the waypoints and localize Stretch. Select **Loop until cancelled** for continuous rounds, or enter **Start at** for the next occurrence in the time zone shown. Select **Repeat daily** for a finite patrol at that time each day. The waypoint limit applies to each round. Keep the Navigation service running and ready. Cancel, Runstop, a mode change, a failure, or a service restart ends the schedule. Use **Cancel motion** to disarm a pending start.
+
+```bash
+python3 dashboard/stretchctl.py route start-drawn one-room-test --start-at 09:00 --zone America/New_York --daily
+python3 dashboard/stretchctl.py route status
+python3 dashboard/stretchctl.py route cancel
+python3 dashboard/stretchctl.py route start-drawn one-room-test --loop
+```
+
 ### Keep the saved LiDAR map current
+
+Managed Teleoperate automatically collects LiDAR evidence on the selected saved map while controls are enabled and localization is fresh. Stop or switch out of Teleoperate to finish the session. Two completed sessions or patrols must confirm the same structural change. Both modes display live calibrated object estimates and saved landmarks. People and faces are transient.
 
 Leave **Update saved LiDAR map** selected on a drawn or saved-location route. Use `--keep-map` with either terminal route command to opt out. Dashboard 2 takes LiDAR samples in the existing map frame during the patrol and commits changes after a successfully completed route. A structural change must be seen repeatedly from different positions on at least two completed patrol runs. Multiple laps count as one run. Contradictory readings, isolated returns in open floor, and failed or cancelled routes are excluded. The original map geometry and annotations stay aligned. Dashboard 2 keeps the original occupancy image from before the first patrol update as `map.before-patrol.pgm`.
 
@@ -207,7 +246,7 @@ The dashboard uses the Nav2 stack's progress checker and recovery tree. While tr
 
 With Navigation or Mapping active, select **Camera** in **Live Camera** or in the map viewer. The default camera launcher starts the left, center, and right head feeds and both gripper feeds. Select an individual camera or **All cameras**. The grid requests frames at a reduced rate. Minimizing the panel releases the browser's video subscriptions. **Stop cameras** shuts down the camera processes, including streams used for detection.
 
-Start a scan under **Camera detections** and leave **Show detections on video** enabled. Each tile draws boxes, labels, and weapon or barred-face highlights from its own feed. **Alerts** lists current weapon and room-policy alerts. With `STRETCH_HEAD_STEREO=1`, choose **Calibrated head stereo** to view the rectified feed used for room placement. Its detections use those image coordinates, so they appear on the calibrated view.
+In Patrol or managed Teleoperate, open **Control → Alerts → Camera detections**, select the camera sources and click **Start detection**. Leave **Show detection overlay** on for green boxes. Popups group sightings by label and camera. Select **Head stereo pair** for map estimates where calibrated depth and localization are available. Each tile draws boxes, labels, and weapon or barred-face highlights from its own feed. **Alerts** lists current weapon and room-policy alerts. With `STRETCH_HEAD_STEREO=1`, choose **Calibrated head stereo** to view the rectified feed used for room placement. Its detections use those image coordinates, so they appear on the calibrated view.
 
 The WebRTC Teleoperate view can show its head and gripper tracks side by side with **All cameras**. Use **Head camera angle** to select Left, Center, or Right for the WebRTC head track. Use the Navigation camera panel for simultaneous individual head and gripper feeds.
 
@@ -361,27 +400,53 @@ In **Settings → Robot · Navigation**, keep the Navigation service at **http:/
 
 Keep driving locked until you have commissioned both handoffs, confirmed the physical Runstop, and measured the robot's stop behavior when the link or odometry drops. The dashboard checks state and sends zero on release while connected. Safe stopping after a lost link depends on the installed driver.
 
+## Experimental automatic pickup
+
+Open [the pickup replay](dashboard/pickup-viewer/index.html) from the local checkout in a browser. The three recorded trials work offline. To regenerate them after installing MuJoCo, run `~/.venvs/stretch-pickup/bin/python dashboard/pickup-viewer/record.py`.
+
+From the dashboard2 folder run the bench simulation in its own environment, separate from ROS.
+
+```bash
+python3 -m venv ~/.venvs/stretch-pickup
+~/.venvs/stretch-pickup/bin/python -m pip install mujoco==3.3.7
+~/.venvs/stretch-pickup/bin/python dashboard/stretchctl.py pickup simulate --offset-mm 15 --mass-g 40
+```
+
+The simulation uses the known pose of a cylindrical cup and a simplified parallel gripper. It approaches, lowers, closes, checks both contacts, lifts 30 mm and checks for slip during a one-second hold. Try `--mass-g 400` or `--offset-mm 60` for expected failure cases. These are simulation parameters only. No physical motion commands are available in this prototype.
+
+For a separate read-only alignment test with the dashboard running and general detection installed, place a single empty cup in the gripper camera view.
+
+```bash
+python3 dashboard/stretchctl.py camera start
+python3 dashboard/stretchctl.py detect start --source left_gripper
+python3 dashboard/stretchctl.py pickup check --source left_gripper
+```
+
+The check looks for three distinct recent frames with a stable cup near image center. This cannot establish depth or physical reachability. Physical pickup still uses manual Precision pickup.
+
 ## Teleoperation controls, soundboard, and assistant
 
 Open **Control → Teleoperation → Control mode**. Basic arrows use forward/reverse translation and in-place yaw. **Advanced** adds lateral translation (strafing), vertical lift, telescoping arm extension and retraction, wrist yaw, pitch and roll, and gripper control. The base uses robot-relative axes. Forward is +X, left is +Y, and positive yaw turns counterclockwise. For the browser gamepad mode, pair a standard USB or Bluetooth controller with the computer running the dashboard. Hold its right trigger, use the left stick for translation, and use the right stick for yaw. With the left bumper also held, the left stick changes lift and arm extension, and the right stick changes wrist yaw and pitch. The factory gamepad plugs into Stretch and runs through its native teleoperation workflow.
 
 The managed Web Teleoperation service from `main` uses the trusted `https://localhost:8443` endpoint. If the standalone or supervisor-managed service uses port 443, use `https://localhost` instead. The driver timeout must be commissioned before enabling live dashboard motion. Clear the work area before testing arm or wrist travel.
 
-Use **Other → Soundboard** for manual clips. For speaker announcements, run the installer with `--audio` and open **Local assistant and announcements**. Typing and playing an announcement works independently of the language model. To add local chat, install and start Ollama on Stretch, pull a local model, and restart the dashboard with its name.
+Select **Precision pickup** for smaller hold-to-move arm, lift, wrist and finger controls. Use the gripper view to align the fingers, close around a lightweight object, and raise it. Release the button to stop. The controls require fresh gripper video.
+
+Use **Other → Soundboard** for manual clips. For speaker announcements, run the installer with `--audio` and open **Local assistant and announcements**. Typing and playing an announcement works independently of the language model. With Ollama running, setup downloads the missing model named in `dashboard/chat-model.txt`. Startup retries in the background. A cached tag is reused. To refresh an existing tag manually, run `ollama pull qwen2.5:1.5b`. Set `STRETCH_CHAT_MODEL` to a different tagged local model or `off` in the environment of setup, Git and the dashboard service to override the default consistently.
 
 ```bash
 bash setup-robot.sh --audio
-ollama pull qwen2.5:1.5b
-STRETCH_CHAT_MODEL=qwen2.5:1.5b bash dashboard/start-dashboard.sh
+ollama show qwen2.5:1.5b
+bash dashboard/start-dashboard.sh
 ```
 
-Use the usual `--teleop-unit` argument if running the motion supervisor. Ask questions by typing in the panel. You can copy the reply into the announcement field and edit it before playing it on Stretch. Camera alerts, motion, and announcements are independent. [Ollama Linux installation](https://ollama.com/download/linux) · [Qwen 2.5 1.5B model](https://ollama.com/library/qwen2.5:1.5b)
+Use the usual `--teleop-unit` argument if running the motion supervisor. Choose **Summarize current status** for a local report that works without Ollama. Questions to the local model include a fresh snapshot of dashboard state, navigation results and estimated labels by camera. Photos and face identities are excluded. The model has no motion controls. You can copy the reply into the announcement field and edit it before playing it on Stretch. Camera alerts, motion, and announcements are independent. [Ollama Linux installation](https://ollama.com/download/linux) · [Qwen 2.5 1.5B model](https://ollama.com/library/qwen2.5:1.5b)
 
 ### Stanley Quips
 
 Open **Control → Other → Soundboard → Presentation** to play Stanley’s introduction or browse the other clip categories. Install the audio tools with `bash setup-robot.sh --audio` if `ffplay` is missing. Presentation and incident clips play manually.
 
-Open **Quip Mode** next to **Patrol Status** to set the approximate interval between attempts and minimum distance from wheel odometry. Auto quips run on Stretch during Dashboard 2’s drawn patrols and saved-location routes, including when the browser is closed. They pause when a route ends or Runstop engages. Manual soundboard clips take priority. Restarting the dashboard restores the defaults and turns automatic speech off.
+Open **Quip Mode** next to **Patrol Status** to set the approximate interval between attempts and minimum distance from wheel odometry. Auto quips run on Stretch during Dashboard 2’s drawn patrols and saved-location routes, including when the browser is closed. They pause when a route ends or Runstop engages. Enable **Ask for space** and start calibrated stereo person detection to hear a courtesy clip when a person repeatedly appears on the near section of the planned path while Stretch is stationary. The prompt requires at least 4.5 seconds of evidence and has a 45-second cooldown. Manual soundboard clips take priority. Restarting the dashboard restores the defaults and turns automatic speech off.
 
 Add recordings to `dashboard/Stanley_quips/` and register them in `dashboard/stanley-clips.json`. `dashboard/quip-policy.js` controls timing, selection weights, event categories, and repeat avoidance.
 

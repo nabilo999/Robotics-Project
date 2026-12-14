@@ -113,6 +113,10 @@ export default function NavigationPage({
   const [patrolDirty, setPatrolDirty] = useState(false);
   const [patrolPending, setPatrolPending] = useState(false);
   const [patrolLaps, setPatrolLaps] = useState(1);
+  const [patrolLoop, setPatrolLoop] = useState(false);
+  const [patrolStartTime, setPatrolStartTime] = useState('');
+  const [patrolDaily, setPatrolDaily] = useState(false);
+  const patrolZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const [maintainMap, setMaintainMap] = useState(true);
   const [filtersNote, setFiltersNote] = useState('');
   const [notice, setNotice] = useState('');
@@ -195,7 +199,10 @@ export default function NavigationPage({
         setPatrolDirty(false);
         setClickMode('view');
       } else {
-        await api('/api/navigation/patrol', { method: 'POST', body: JSON.stringify({ map_name: mapName, laps: patrolLaps, ...(!maintainMap && { maintain_map: false }) }) });
+        await api('/api/navigation/patrol', { method: 'POST', body: JSON.stringify({ map_name: mapName, laps: patrolLaps,
+          ...(patrolLoop && { loop: true }),
+          ...(patrolStartTime && { start_at: patrolStartTime, zone: patrolZone, daily: patrolDaily }),
+          ...(!maintainMap && { maintain_map: false }) }) });
       }
     } catch (error) {
       onError?.(error.message);
@@ -1118,6 +1125,20 @@ export default function NavigationPage({
               onChange={(event) => setMaintainMap(event.target.checked)} /> Update saved LiDAR map</label>
             {maintainMap && <p className="cp-hint">A patrol collects LiDAR scans as Stretch moves. The saved map changes after two completed patrols confirm the same change from different positions.</p>}
             <PatrolMapStatus update={automation?.map_name === mapName ? automation.map_update : null} />
+            <label className="field"><input type="checkbox" checked={patrolLoop} disabled={patrolDaily}
+              onChange={(event) => setPatrolLoop(event.target.checked)} /> Loop until cancelled</label>
+            <label className="field">Start at ({patrolZone})
+              <input type="time" value={patrolStartTime} onChange={(event) => {
+                setPatrolStartTime(event.target.value);
+                if (!event.target.value) setPatrolDaily(false);
+              }} />
+            </label>
+            {patrolStartTime && <label className="field"><input type="checkbox" checked={patrolDaily}
+              disabled={patrolLoop} onChange={(event) => setPatrolDaily(event.target.checked)} /> Repeat daily</label>}
+            {automation?.state === 'waiting_patrol' && automation.map_name === mapName &&
+              <p role="status">Next start {new Date(automation.next_start).toLocaleString()} · {automation.reason}</p>}
+            {automation?.state === 'failed' && automation.map_name === mapName && automation.repeat &&
+              <p role="alert">{automation.reason}</p>}
             {patrol.length * patrolLaps > 50 && <p>Choose fewer laps to stay within 50 total waypoints.</p>}
             <div className="cp-cmds">
               <button type="button" className="btn" aria-pressed={clickMode === 'patrol'}
@@ -1128,10 +1149,10 @@ export default function NavigationPage({
                 onClick={() => { setPatrol((old) => old.slice(0, -1)); setPatrolDirty(true); }}>Undo waypoint</button>
               <button type="button" className="btn" disabled={!patrolDirty || patrolPending}
                 onClick={() => patrolAction('save')}>Save drawn patrol</button>
-              <button type="button" className="btn primary" disabled={!motionReady || patrolPending || patrolDirty || !patrol.length ||
+              <button type="button" className="btn primary" disabled={!motionReady || patrolPending || patrolDirty || !patrol.length || automation?.state === 'waiting_patrol' ||
                   !Number.isInteger(patrolLaps) || patrolLaps < 1 || patrolLaps > 10 || patrol.length * patrolLaps > 50}
-                onClick={() => patrolAction('start')}>Start drawn patrol</button>
-              <button type="button" className="btn danger" disabled={!automation?.goal || !['driving', 'stop_unconfirmed'].includes(automation.state)}
+                onClick={() => patrolAction('start')}>{patrolStartTime ? 'Arm scheduled patrol' : 'Start drawn patrol'}</button>
+              <button type="button" className="btn danger" disabled={!['driving', 'stop_unconfirmed', 'waiting_patrol'].includes(automation?.state)}
                 onClick={() => api('/api/navigation/cancel', { method: 'POST', body: '{}' }).catch((error) => onError?.(error.message))}>Cancel motion</button>
             </div>
             {clickMode === 'patrol' && <p>{TOOL_HINT.patrol}</p>}

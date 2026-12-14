@@ -1,7 +1,26 @@
 import { useEffect, useState } from "react";
+import { api } from "./vendor/nav/api";
+import { describeRobot } from "./assistant-context";
 import { localStretch } from "./connection";
 
-export default function LocalAssistant() {
+export default function LocalAssistant({ snapshot, navEnabled }) {
+  const [summary, setSummary] = useState("");
+  async function interpret() {
+    setPending("status");
+    setStatus("");
+    let task;
+    if (navEnabled && !snapshot.demo) {
+      try {
+        task = await api("/api/automation", { signal: AbortSignal.timeout(2000) });
+      } catch {
+        setStatus("Navigation status unavailable.");
+      }
+    }
+    const report = describeRobot({ ...snapshot, task });
+    setSummary(report);
+    setPending("");
+    return report;
+  }
   const [services, setServices] = useState(null);
   const [messages, setMessages] = useState([]);
   const [question, setQuestion] = useState("");
@@ -33,7 +52,8 @@ export default function LocalAssistant() {
   async function ask(event) {
     event.preventDefault();
     const next = [...messages, { role: "user", content: question.trim() }].slice(-9);
-    const result = await request("chat", { messages: next });
+    const context = await interpret();
+    const result = await request("chat", { messages: next, context });
     if (result) {
       setMessages([...next, { role: "assistant", content: result.reply }]);
       setQuestion("");
@@ -45,7 +65,10 @@ export default function LocalAssistant() {
   }
   return <details className="monitor-assistant">
     <summary>Local assistant and announcements</summary>
+    <button type="button" className="secondary" disabled={!!pending} onClick={interpret}>Summarize current status</button>
+    {summary && <p role="status">{summary}</p>}
     {services?.model ? <form onSubmit={ask}>
+      <small>{services.model} · Includes current status and estimated camera labels</small>
       <ul>{messages.map((message, index) => <li key={index}>{message.role === "user" ? "You" : "Assistant"} · {message.content}</li>)}</ul>
       <label className="field">Ask the local assistant
         <input value={question} maxLength={700} onChange={(event) => setQuestion(event.target.value)} />

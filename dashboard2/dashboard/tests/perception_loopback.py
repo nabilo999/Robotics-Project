@@ -1,8 +1,10 @@
 """Check source attribution and expiry through real Jazzy camera subscriptions."""
 
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
+import time
 
 import cv2
 import numpy as np
@@ -49,29 +51,60 @@ class FixtureDetector:
 
     def detect(self, image, include_face=True):
         intensity = int(image[10, 10, 0])
-        return [{"label": str(intensity), "box": [5, 5, 25, 25], "confidence": 1.0}]
+        label = "face presence" if include_face else ("person" if intensity > 100 else "chair")
+        return [{"label": label, "box": [5, 5, 25, 25], "confidence": 1.0,
+                 "fixture_intensity": intensity}]
 
 
 def main():
     perception.CpuDetectors = FixtureDetector
+    os.environ["STRETCH_DETECTOR_WEIGHTS"] = "detector-fixture.onnx"
+    os.environ.pop("STRETCH_FACE_YUNET", None)
     rclpy.init()
     node = CameraFeed()
     thread = threading.Thread(target=rclpy.spin, args=(node,), daemon=True)
     thread.start()
     with TemporaryDirectory() as root:
-        scan = perception.Perception(Path(root), lambda: ("navigation", None))
+        modes = ["navigation"]
+        scan = perception.Perception(Path(root), lambda: (modes[0], None))
         scan.start(list(node.sources))
         try:
             def observations():
-                return {item["source"]: int(item["label"]) for item in scan.status()["observations"]}
+                return {(item["kind"], item["source"]): (item["label"], item["fixture_intensity"])
+                        for item in scan.status()["observations"]}
 
-            until(lambda: observations() == node.sources, 10)
+            expected = {(kind, source): (label, intensity)
+                        for source, intensity in node.sources.items()
+                        for kind, label in (("face", "face presence"),
+                                            ("object", "person" if intensity > 100 else "chair"))}
+            until(lambda: observations() == expected, 10)
+            switch = time.monotonic()
+            modes[0] = "teleoperate"
+            until(lambda: observations() == expected, 10)
+            print("Mode recovery ms", round(1000*(time.monotonic()-switch)))
+            ages = {s: [] for s in node.sources}
+            stamps = {}
+            deadline = time.monotonic()+3
+            while time.monotonic() < deadline:
+                for obj in scan.status()["observations"]:
+                    s = obj["source"]
+                    if obj["kind"] == "object" and obj["stamp"] != stamps.get(s):
+                        stamps[s] = obj["stamp"]
+                        ages[s].append((time.time()-obj["stamp"])*1000)
+                time.sleep(.005)
+            for s, samples in ages.items():
+                assert len(samples) >= 15, (s,len(samples))
+                print(s, len(samples), "frames, median/p95 ms", np.round(np.percentile(samples,[50,95]),1))
             frame = scan.enrollment_frame("left_head")
             assert cv2.imdecode(np.frombuffer(frame, np.uint8), cv2.IMREAD_COLOR).shape == (60, 40, 3)
             node.paused.add("center_head")
-            remaining = {source: value for source, value in node.sources.items() if source != "center_head"}
+            remaining = {key: value for key, value in expected.items() if key[1] != "center_head"}
             until(lambda: observations() == remaining, 8)
-            print("Five compressed feeds attributed correctly; center expired while the other four remained current.")
+            restart = time.monotonic()
+            node.paused.remove("center_head")
+            until(lambda: observations() == expected, 5)
+            print("Center feed recovery ms", round(1000*(time.monotonic()-restart)))
+            print("Face, person, and chair observations attributed across five ROS camera feeds in Patrol and Teleoperate. The stopped feed expired.")
         finally:
             scan.stop()
             scan.thread.join(timeout=2)

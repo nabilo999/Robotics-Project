@@ -1,6 +1,7 @@
 """Exercise the persisted patrol map through real ROS scans and timestamped TF."""
 
 import math
+import os
 from pathlib import Path
 from shutil import copytree
 import sys
@@ -65,7 +66,8 @@ def main():
     thread = Thread(target=executor.spin, daemon=True)
     thread.start()
 
-    robot = RosAutomation({}, lambda: "navigation", lambda: True)
+    teleoperate = os.environ.get("TEST_TELEOPERATE") == "1"
+    robot = RosAutomation({}, lambda: None if teleoperate else "navigation", lambda: True)
     robot.start()
     with TemporaryDirectory() as directory:
         root = Path(directory)
@@ -77,9 +79,10 @@ def main():
         path = root / "lab" / "map.pgm"
         metadata = (root / "lab" / "map.yaml").read_bytes()
         original = path.read_bytes()
-        mapper = PatrolMap(root, robot.patrol_sample, RLock())
+        sample = lambda: robot.patrol_sample(teleoperate=teleoperate)
+        mapper = PatrolMap(root, sample, RLock())
         try:
-            until(lambda: robot.patrol_sample() is not None, 15)
+            until(lambda: sample() is not None, 15)
             assert mapper.start("lab")
             time.sleep(1.6)
             mapper.finish(False)

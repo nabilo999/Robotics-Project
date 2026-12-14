@@ -1,6 +1,8 @@
 """Robot-owned, serial execution of single goals, ordered routes and exploration."""
 
 from copy import deepcopy
+from datetime import datetime, time as wall_time, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import logging
 import math
 import threading
@@ -35,14 +37,31 @@ def action_result(response):
     return {"state": state, "status": status, "error_code": code, "error_msg": message}
 
 
+def next_patrol_start(at, zone, now):
+    try:
+        hour, minute = map(int, at.split(":"))
+        local_time = wall_time(hour, minute)
+        local_zone = timezone.utc if zone == 'UTC' else ZoneInfo(zone)
+    except (ValueError, ZoneInfoNotFoundError) as exc:
+        raise RuntimeError("Enter a valid 24-hour start time and IANA time zone.") from exc
+    day = now.astimezone(local_zone).date()
+    for offset in range(3):
+        candidate = datetime.combine(day + timedelta(days=offset), local_time, local_zone)
+        utc = candidate.astimezone(timezone.utc)
+        if utc.astimezone(local_zone).replace(tzinfo=None) == candidate.replace(tzinfo=None) and utc > now:
+            return utc
+    raise RuntimeError("Could not resolve the next patrol start.")
+
+
 class Automation:
     """One lock covers the motion owner, active goal and worker transitions."""
 
-    def __init__(self, robot, save, stop_stack, clock=time.monotonic):
+    def __init__(self, robot, save, stop_stack, clock=time.monotonic, wall_clock=lambda: datetime.now(timezone.utc)):
         self.robot = robot
         self.save = save
         self.stop_stack = stop_stack
         self.clock = clock
+        self.wall_clock = wall_clock
         self.lock = threading.RLock()
         self.job = {"kind": None, "state": "idle"}
         self.goal = None
@@ -89,7 +108,7 @@ class Automation:
     @property
     def busy(self):
         return self.job["state"] in {
-            "starting", "driving", "exploring", "paused", "saving", "save_failed", "stop_unconfirmed"
+            "starting", "driving", "exploring", "paused", "saving", "save_failed", "stop_unconfirmed", "waiting_patrol"
         }
 
     def require_idle(self):
@@ -101,15 +120,27 @@ class Automation:
             goal = self.job.get("goal") or {}
             return deepcopy(goal if goal.get("id") == goal_id else self.history.get(goal_id))
 
-    def start_navigation(self, kind, map_name, stops, maintain_map=True):
+    def start_navigation(self, kind, map_name, stops, maintain_map=True, loop=False, start_at=None,
+                         zone='UTC', daily=False):
         with self.lock:
             self.require_idle()
+            if daily and (not start_at or loop):
+                raise RuntimeError("Daily patrol needs a start time and a finite lap count.")
+            scheduled = next_patrol_start(start_at, zone, self.wall_clock()) if start_at else None
             self.robot.acknowledge_runstop()
             issue = self.robot.issue("navigation")
             if issue:
                 raise RuntimeError(issue)
             self.job = {"kind": kind, "state": "driving", "map_name": map_name,
                         "stops": deepcopy(stops), "index": 0, "results": [], "goal": None}
+            if loop or scheduled:
+                self.job["repeat"] = {"loop": loop, "daily": daily, "at": start_at, "zone": zone,
+                                      "maintain_map": maintain_map, "round": 1}
+            if scheduled:
+                self.job.update(state="waiting_patrol", next_start=scheduled.isoformat(),
+                                reason="Waiting for the scheduled patrol.")
+                self.run_worker()
+                return self.status()
             try:
                 self._submit(stops[0])
             except ActionRejected as exc:
@@ -122,7 +153,7 @@ class Automation:
             except Exception as exc:
                 self._finish("failed", str(exc))
                 raise
-            if kind == "route" and maintain_map and self.patrol_map is not None:
+            if kind == "route" and self.goal is not None and maintain_map and self.patrol_map is not None:
                 self.patrol_recording = self.patrol_map.start(map_name)
                 self.job["maintain_map"] = self.patrol_recording
             self.run_worker()
@@ -301,10 +332,42 @@ class Automation:
                 self.job.update(state="cancelled", reason="Auto Map discarded.")
             return self.status()
 
+    def _start_waiting_patrol(self):
+        due = datetime.fromisoformat(self.job["next_start"])
+        now = self.wall_clock()
+        issue = self.robot.issue("navigation")
+        if issue:
+            self._finish("failed", issue)
+            return
+        if now < due:
+            return
+        if now - due > timedelta(minutes=1):
+            self._finish("failed", "Scheduled patrol was missed. Arm it again to resume.")
+            return
+        if self.patrol_map is not None and self.patrol_map.thread is not None and self.patrol_map.thread.is_alive():
+            return
+        repeat = self.job["repeat"]
+        self.job.update(state="driving", index=0, results=[], goal=None, reason=None)
+        self.job.pop("next_start", None)
+        try:
+            self._submit(self.job["stops"][0])
+        except MotionUnconfirmed as exc:
+            self.job.update(state="stop_unconfirmed", reason=str(exc))
+            return
+        except (ActionRejected, RuntimeError) as exc:
+            self._finish("failed", str(exc))
+            return
+        if repeat["maintain_map"] and self.patrol_map is not None:
+            self.patrol_recording = self.patrol_map.start(self.job["map_name"])
+            self.job["maintain_map"] = self.patrol_recording
+
     def tick(self):
         with self.lock:
             state = self.job["state"]
             kind = self.job["kind"]
+            if state == "waiting_patrol":
+                self._start_waiting_patrol()
+                return
             if state not in {"starting", "exploring", "driving"}:
                 return
             now = self.clock()
@@ -337,6 +400,13 @@ class Automation:
                         self.job["index"] += 1
                         if self.job["index"] == len(self.job["stops"]):
                             self._finish("completed", "Destination reached." if kind == "single" else "Route completed.")
+                            repeat = self.job.get("repeat")
+                            if repeat and self.job["state"] == "completed" and (repeat["loop"] or repeat["daily"]):
+                                when = (next_patrol_start(repeat["at"], repeat["zone"], self.wall_clock())
+                                        if repeat["daily"] else self.wall_clock() + timedelta(seconds=3))
+                                self.job.update(state="waiting_patrol", next_start=when.isoformat(),
+                                                reason="Waiting for the next patrol.")
+                                repeat["round"] += 1
                             return
             issue = self.robot.issue("auto" if kind == "auto" else "navigation")
             if state == "starting":
