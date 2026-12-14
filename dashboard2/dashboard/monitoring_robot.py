@@ -442,7 +442,8 @@ def main():
             locked = status["phase"] != "idle"
             patrol = status["mode"] == "patrol"
             nav_motion = path in ("/api/navigation/goal", "/api/navigation/route", "/api/navigation/dock", "/api/navigation/undock",
-                                  "/api/navigation/dock/discover/start", "/api/navigation/patrol") or path.startswith("/api/navigation/presentation/")
+                                  "/api/navigation/dock/discover/start", "/api/navigation/patrol",
+                                  "/api/navigation/patrol/lab-round-trip") or path.startswith("/api/navigation/presentation/")
             lifecycle = path.startswith(("/api/modes/", "/api/mapping/auto/")) or path in (
                 "/api/robot/connection", "/api/robot/home", "/api/robot/stow", "/api/robot/runstop")
             if locked and path == "/api/robot/runstop":

@@ -104,7 +104,7 @@ class Automation:
             goal = self.job.get("goal") or {}
             return deepcopy(goal if goal.get("id") == goal_id else self.history.get(goal_id))
 
-    def start_navigation(self, kind, map_name, stops, maintain_map=True, presentation=None):
+    def start_navigation(self, kind, map_name, stops, maintain_map=True, presentation=None, *, routine=None):
         with self.lock:
             self.require_idle()
             self.robot.acknowledge_runstop()
@@ -113,6 +113,8 @@ class Automation:
                 raise RuntimeError(issue)
             self.job = {"kind": kind, "state": "driving", "map_name": map_name,
                         "stops": deepcopy(stops), "index": 0, "results": [], "goal": None}
+            if routine:
+                self.job["routine"] = routine
             try:
                 if presentation:
                     self.job.update(presentation=presentation, run_id=uuid4().hex)

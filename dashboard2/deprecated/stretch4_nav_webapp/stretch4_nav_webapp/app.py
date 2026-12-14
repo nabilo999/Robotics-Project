@@ -1041,10 +1041,10 @@ def create_app(
     def auto_discard():
         return _auto_request(automation.discard)
 
-    def _auto_request(operation, *args):
+    def _auto_request(operation, *args, **kwargs):
         _require_connected()
         try:
-            return operation(*args)
+            return operation(*args, **kwargs)
         except RuntimeError as exc:
             raise HTTPException(409, str(exc)) from exc
 
@@ -1215,6 +1215,39 @@ def create_app(
         stops = [dict(point.model_dump(), name=f"Lap {lap} · waypoint {index}")
                  for lap in range(1, body.laps + 1) for index, point in enumerate(waypoints, 1)]
         return _auto_request(automation.start_navigation, "route", name, stops, body.maintain_map)
+
+    @app.post("/api/navigation/patrol/lab-round-trip")
+    @_serialized
+    def start_lab_round_trip():
+        name = "test_1_G_lab"
+        if ctx.extras.get("nav_map_name") != name:
+            raise HTTPException(409, "Load test_1_G_lab and start navigation for the lab patrol.")
+        _motion_request()
+        _auto_request(automation.require_idle)
+
+        try:
+            grid = load_layer(maps_root, name, "occupancy")
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(409, "The saved lab map could not be loaded.") from exc
+        if (grid["width"], grid["height"], grid["resolution"], grid["origin"]) != (
+                165, 226, 0.05, [-5.094, -7.54, 0.0]):
+            raise HTTPException(409, "The lab map geometry has changed. Review the far-end waypoint.")
+        end_x, end_y = -0.319, -6.315
+        # The far-end waypoint is the center of pixel (95, 201) on the saved map.
+        if grid["pixels"][201 * grid["width"] + 95] < 250:
+            raise HTTPException(409, "The far-end waypoint is no longer on clear floor.")
+
+        _auto_request(robot.confirm_idle)
+        start = robot.map_pose()
+        if start is None or not all(math.isfinite(value) for value in start):
+            raise HTTPException(409, "Set the robot's pose before starting the lab patrol.")
+        x, y, heading = start
+        stops = [
+            {"x": end_x, "y": end_y, "yaw": math.atan2(y - end_y, x - end_x), "name": "Far end of lab"},
+            {"x": x, "y": y, "yaw": heading, "name": "Return to start"},
+        ]
+        return _auto_request(automation.start_navigation, "route", name, stops,
+                             maintain_map=False, routine="lab-round-trip")
 
     @app.post("/api/navigation/presentation/{routine}")
     @_serialized

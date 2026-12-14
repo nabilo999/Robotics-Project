@@ -335,3 +335,46 @@ def test_classroom_presentation_uses_saved_map_and_returns(controller, routine):
         assert "alert" not in auto.job and auto.job["inspection_result"]
     if routine != "hallway":
         camera.stop.assert_called_once()
+
+
+def test_lab_round_trip_requires_lab_map_and_returns_to_captured_pose(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import stretch4_nav_webapp.app as app_module
+
+    app = app_module.create_app(maps_dir=tmp_path)
+    app.state.pm.active_mode = "navigation"
+    automation = app.state.automation
+    robot = automation.robot
+    monkeypatch.setattr(robot, "start", lambda: None)
+    monkeypatch.setattr(robot, "confirm_idle", lambda: None)
+    map_pose = MagicMock(return_value=None)
+    monkeypatch.setattr(robot, "map_pose", map_pose)
+    monkeypatch.setattr(app_module, "dock_status", lambda: {})
+    layer = {"width": 165, "height": 226, "resolution": 0.05, "origin": [-5.094, -7.54, 0.0],
+             "pixels": [254] * (165 * 226)}
+    monkeypatch.setattr(app_module, "load_layer", lambda *_: layer)
+    start = MagicMock(return_value={"state": "driving"})
+    monkeypatch.setattr(automation, "start_navigation", start)
+
+    client = TestClient(app)
+    endpoint = "/api/navigation/patrol/lab-round-trip"
+    app.state.ctx.extras["nav_map_name"] = "big_map"
+    assert client.post(endpoint).status_code == 409
+    map_pose.assert_not_called()
+
+    app.state.ctx.extras["nav_map_name"] = "test_1_G_lab"
+    assert client.post(endpoint).status_code == 409
+    start.assert_not_called()
+
+    layer["pixels"][201 * 165 + 95] = 0
+    map_pose.return_value = (0.72, -0.45, 1.2)
+    assert client.post(endpoint).status_code == 409
+    start.assert_not_called()
+
+    layer["pixels"][201 * 165 + 95] = 254
+    assert client.post(endpoint).status_code == 200
+    kind, map_name, stops = start.call_args.args
+    assert (kind, map_name) == ("route", "test_1_G_lab")
+    assert (stops[0]["name"], stops[0]["x"], stops[0]["y"]) == ("Far end of lab", -0.319, -6.315)
+    assert stops[1] == {"name": "Return to start", "x": 0.72, "y": -0.45, "yaw": 1.2}
+    assert start.call_args.kwargs == {"maintain_map": False, "routine": "lab-round-trip"}

@@ -8,6 +8,7 @@ import time
 from .automation import ActionRejected, MotionUnconfirmed, action_result
 from .clearance import Clearance, guard_reason, inflation_for, nearest_return
 from .exploration import allowed, frontiers
+from .patrol_mapping import yaw
 from .perception import rotate_translate
 
 
@@ -442,6 +443,10 @@ class RosAutomation:
         return result
 
     def position(self):
+        pose = self.map_pose()
+        return pose[:2] if pose is not None else None
+
+    def map_pose(self):
         if self.node is None:
             return None
         from rclpy.time import Time
@@ -454,7 +459,7 @@ class RosAutomation:
         if not self._valid_stamp(tf.header, 1.5):
             return None
         p = tf.transform.translation
-        return p.x, p.y
+        return p.x, p.y, yaw(tf.transform.rotation)
 
     def issue(self, kind):
         now = time.monotonic()

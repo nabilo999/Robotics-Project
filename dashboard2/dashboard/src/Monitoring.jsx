@@ -111,11 +111,13 @@ export default function Monitoring({
   const [perception] = usePerception(liveNav);
   const [task, setTask] = useAutomation(liveNav);
   const presentation = task?.presentation ? task : null;
+  const labMap = saved === "test_1_G_lab";
+  const labPatrol = labMap && task?.routine === "lab-round-trip";
+  const routine = presentation || (labPatrol && task);
   const routeBusy = ["starting", "driving", "paused", "exploring", "stop_unconfirmed"].includes(task?.state);
-  async function runPresentation(action) {
-    setPending("presentation");
+  async function runRoutine(path) {
+    setPending("routine");
     try {
-      const path = action === "cancel" ? "/api/navigation/cancel" : "/api/navigation/presentation/" + action;
       setTask(await post(path));
     } catch (err) {
       onError(err.message);
@@ -129,7 +131,7 @@ export default function Monitoring({
   const liveMap = liveNav || (!!supervisor && navEnabled && mode === "teleoperate");
   const physicalStop = usingPeer ? readiness?.runstop_engaged ?? link?.stopped : readiness?.runstop_engaged;
   const stopped = physicalStop === true || supervisor?.stopped === true;
-  const canPresent = liveNav && saved === "big_map" && mode === "patrol" && task &&
+  const canStartRoutine = liveNav && mode === "patrol" && task &&
     (!managed || (phase === "ready" && supervisorOnline)) && !stopped && !stopRequested &&
     !pending && !routeBusy;
   const canDrive = usingPeer && mode === "teleoperate" && !stopRequested && !pending &&
@@ -303,19 +305,26 @@ export default function Monitoring({
           </div>
           <div className="monitor-buttons monitor-routines" role="group" aria-label="Presentation routines">
             {presentationRoutines.map(({ id, label, Icon }) => (
-              <button type="button" key={id} disabled={!canPresent}
+              <button type="button" key={id} disabled={saved !== "big_map" || !canStartRoutine}
                 aria-pressed={routeBusy && presentation?.presentation === id}
-                onClick={() => runPresentation(id)}>
+                onClick={() => runRoutine("/api/navigation/presentation/" + id)}>
                 <Icon aria-hidden="true" />{label}
               </button>
             ))}
           </div>
-          {presentation && <p role="status">
-            {presentation.state} · {presentation.reason || presentation.goal?.target?.name}
-            {presentation.inspection_result && " · " + presentation.inspection_result}
+          {labMap && <div className="monitor-buttons monitor-routines" role="group" aria-label="Lab patrol">
+            <button type="button" disabled={!canStartRoutine}
+              aria-pressed={routeBusy && labPatrol}
+              onClick={() => runRoutine("/api/navigation/patrol/lab-round-trip")}>
+              <Route aria-hidden="true" />Lab round trip
+            </button>
+          </div>}
+          {routine && <p role="status">
+            {routine.state} · {routine.reason || routine.goal?.target?.name}
+            {routine.inspection_result && " · " + routine.inspection_result}
           </p>}
-          {presentation && routeBusy && <button type="button" className="secondary"
-            disabled={!!pending} onClick={() => runPresentation("cancel")}>Cancel routine</button>}
+          {routine && routeBusy && <button type="button" className="secondary"
+            disabled={!!pending} onClick={() => runRoutine("/api/navigation/cancel")}>Cancel routine</button>}
           <LocalAssistant />
           {(navEnabled || demo) && <OperatorConsole mapName={saved} />}
           {physicalStop != null && <p className="monitor-detail">{demo ? "Simulated" : "Physical"} Runstop {physicalStop ? "engaged" : "released"}</p>}
