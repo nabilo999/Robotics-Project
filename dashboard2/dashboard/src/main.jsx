@@ -204,14 +204,12 @@ function App() {
   const busyMode =
     running &&
     ((["mapping", "auto_mapping"].includes(active) && tab !== "Create Map") || active === "navigation");
-  function unavailable(text) {
+  function unavailable(text, action = true) {
     return (
       <div className="empty">
         <Radio size={26} />
         <p>{text}</p>
-        <button className="secondary" onClick={() => go("Settings")}>
-          Connection settings
-        </button>
+        {action && <button className="secondary" onClick={() => go("Settings")}>Connection settings</button>}
       </div>
     );
   }
@@ -297,7 +295,7 @@ function App() {
         </DashboardDialog>
       )}
       <main>
-        <div className="body">
+        <div className="body" data-page={page}>
           {navEnabled && page !== "Control" && (
             <RunstopButton
               engaged={runstop.engaged}
@@ -380,7 +378,7 @@ function App() {
           )}
           {page === "Mapping" && (
             <>
-              <h1>Mapping &amp; Setup</h1>
+              <h1>Mapping</h1>
               <div className="tabs">
                 {["Create Map", "Edit Map", "Saved Maps"].map((t) => (
                   <button
@@ -396,8 +394,8 @@ function App() {
               {tab === "Saved Maps" && (
                 <>
                   <div className="section-head">
-                    <h2>Saved maps</h2>
-                    <small>{maps.length} environments</small>
+                    <h2>Map library</h2>
+                    <small>{maps.length} {maps.length === 1 ? "map" : "maps"}</small>
                   </div>
                   <div className="library">
                     {maps.map((m) => (
@@ -425,15 +423,13 @@ function App() {
                   </div>
                   {!maps.length &&
                     unavailable(
-                      status
-                        ? "Your map library is empty."
-                        : "Map library unavailable. Check the service connection.",
+                      status ? "No saved maps yet." : "Map library unavailable.", !status,
                     )}
                 </>
               )}
               {tab === "Edit Map" &&
                 (busyMode ? (
-                  unavailable("Stop the active robot mode before editing maps.")
+                  unavailable("Stop the active mode to edit maps.", false)
                 ) : status ? (
                   <section className="upstream">
                     <ErrorBoundary onError={fail}>
@@ -449,19 +445,19 @@ function App() {
                 ))}
               {tab === "Create Map" && (
                 <>
-                  <div className="panel">
+                  <div className="panel map-setup">
                     <label className="field">
                       Environment name
                       <input
-                        placeholder="Classroom and hallway"
+                        placeholder="e.g. Lab hallway"
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         disabled={running}
                       />
                     </label>
                     {navEnabled && active !== "navigation" && (
-                      <div role="group" aria-label="Mapping method">
-                        <button className="btn" aria-pressed={!showAuto} disabled={running} onClick={() => setAutoSelected(false)}>Manual mapping</button>{' '}
+                      <div className="map-method" role="group" aria-label="Mapping method">
+                        <button className="btn" aria-pressed={!showAuto} disabled={running} onClick={() => setAutoSelected(false)}>Manual</button>
                         <button className="btn" aria-pressed={showAuto} disabled={running} onClick={() => setAutoSelected(true)}>Auto Map</button>
                       </div>
                     )}
@@ -494,7 +490,7 @@ function App() {
                         ? "Stop navigation before starting mapping."
                         : navEnabled
                           ? "Enter an environment name to begin."
-                          : "Live mapping requires the robot navigation service and a physical gamepad.",
+                          : "Connect to Navigation to create a map.", !navEnabled && !running,
                     )
                   )}
                 </>
@@ -533,6 +529,7 @@ function App() {
           {page === "Settings" && (
             <>
               <h1>Settings</h1>
+              <div className="connection-layout">
               <form
                 className="panel settings"
                 onSubmit={(e) => {
@@ -545,9 +542,9 @@ function App() {
                   }
                 }}
               >
-                <h2>Connection settings</h2>
+                <h2>Connection</h2>
                 <label className="field">
-                  Workspace service
+                  Service
                   <select
                     value={form.mode}
                     disabled={running}
@@ -560,7 +557,7 @@ function App() {
                 </label>
                 {form.mode !== "demo" && (
                   <label className="field">
-                    Service address
+                    {form.mode === "manual" ? "Teleoperation address" : "Navigation address"}
                     <input
                       required
                       value={form[form.mode]}
@@ -583,9 +580,7 @@ function App() {
                   </label>
                 )}
                 <p>
-                  {form.mode === "demo"
-                    ? "Edit local sample maps and connect the simulated camera peer from Control."
-                    : "Stop the other robot launcher before starting this service. Each launcher owns the Stretch driver."}
+                  {form.mode === "demo" ? "Use local sample maps." : "Stop the current driver before switching services."}
                 </p>
                 <button className="primary" disabled={running}>
                   Apply connection
@@ -595,13 +590,13 @@ function App() {
                 )}
               </form>
               <section className="panel settings">
-                <h2>Current connection</h2>
+                <h2>Connection status</h2>
                 <p>
                   {manual
-                    ? "Open Control to test the WebRTC operator seat."
+                    ? "Teleoperation selected."
                     : status
-                      ? "Navigation API reachable. " + state + "."
-                      : "Navigation API unavailable."}
+                      ? demo ? "Local demo online." : "Navigation online. " + state + "."
+                      : "Navigation offline."}
                 </p>
                 {!manual && (
                   <button
@@ -614,7 +609,7 @@ function App() {
                         : "Navigation API did not respond. Check its address and launcher.");
                     }}
                   >
-                    Test connection
+                    Check connection
                   </button>
                 )}
                 {manual && (
@@ -637,8 +632,9 @@ function App() {
                       : "Connect navigation backend"}
                   </button>
                 )}
-                <p role="status">{test}</p>
+                {test && <p role="status">{test}</p>}
               </section>
+              </div>
             </>
           )}
         </div>

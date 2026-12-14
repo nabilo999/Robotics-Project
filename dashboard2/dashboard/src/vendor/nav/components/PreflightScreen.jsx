@@ -1,22 +1,13 @@
+import { Check, Circle, AlertCircle } from 'lucide-react';
 // Adapted for the Stretch 4 Security Robot dashboard. See licenses/ and README.md.
 const COPY = {
   mapping: {
-    eyebrow: 'Mapping',
-    label: 'Mapping',
-    title: 'Before you start mapping',
-    lead:
-      'You drive the robot by hand with the gamepad while it builds the map. ' +
-      'Check the robot below, then start.',
+    title: 'Manual mapping',
     start: 'Start mapping',
     checks: ['homed', 'stowed', 'dongle'],
   },
   navigation: {
-    eyebrow: 'Navigation',
-    label: 'Navigation',
-    title: 'Before you start navigating',
-    lead:
-      'Pick the map for the place you are in. After it starts you need to tell the robot ' +
-      'where it is, then you can send it to places.',
+    title: 'Navigation',
     start: 'Start navigation',
     checks: ['homed'],
   },
@@ -46,7 +37,7 @@ function CheckRow({ state, label, why, action }) {
   return (
     <li className="pf-check" data-state={state}>
       <span className="pf-check__mark" aria-hidden="true">
-        {state === 'busy' ? <span className="spinner" /> : state === 'ok' ? '✓' : state === 'todo' ? '!' : '·'}
+        {state === 'busy' ? <span className="spinner" /> : state === 'ok' ? <Check size={14} /> : state === 'todo' ? <AlertCircle size={14} /> : <Circle size={10} />}
       </span>
       <div className="pf-check__text">
         <span className="pf-check__label">{label}</span>
@@ -96,7 +87,7 @@ export default function PreflightScreen({
         state === 'busy'
           ? 'Every joint is moving through its range. Keep the area clear.'
           : state === 'todo'
-            ? 'Homing moves every joint to find its zero. Takes about a minute.'
+            ? 'Homing moves all joints for about a minute. Keep clear.'
             : state === 'unknown'
               ? unknownWhy
               : null;
@@ -108,7 +99,7 @@ export default function PreflightScreen({
           <button
             type="button"
             className="btn"
-            disabled={!!busy || state === 'unknown'}
+            disabled={!!busy || state === 'unknown' || readiness?.runstop_engaged !== false}
             onClick={() => run(onHome)}
           >
             {state === 'busy' ? 'Homing…' : state === 'ok' ? 'Re-home' : 'Home robot'}
@@ -132,13 +123,13 @@ export default function PreflightScreen({
         state === 'busy'
           ? 'The arm is pulling in.'
           : state === 'todo'
-            ? 'Stowing folds the arm and wrist in so nothing catches on a door frame while the robot drives.'
+            ? 'Retract the arm and wrist before driving.'
             : state === 'unknown'
               ? homed
                 ? unknownWhy
                 : 'Home the robot first.'
               : null;
-      const disabled = !!busy || !homed || readiness?.server_ok !== true;
+      const disabled = !!busy || !homed || readiness?.server_ok !== true || readiness.runstop_engaged !== false;
       return {
         state,
         label,
@@ -167,7 +158,7 @@ export default function PreflightScreen({
             : 'Gamepad dongle — unknown',
       why:
         state === 'todo'
-          ? "Plug the gamepad's USB dongle into the robot's computer. You need it to drive while the map builds."
+          ? "Connect the gamepad receiver to Stretch."
           : state === 'unknown'
             ? unknownWhy
             : null,
@@ -192,15 +183,11 @@ export default function PreflightScreen({
   return (
     <div className="viewer-wrap viewer-wrap--gate">
       <section className="pf" aria-labelledby="pf-title">
-        <p className="pf__eyebrow">{copy.eyebrow}</p>
-        <h1 className="pf__title" id="pf-title">
-          {copy.title}
-        </h1>
-        <p className="pf__lead">{copy.lead}</p>
+        <h2 className="pf__title" id="pf-title">{copy.title}</h2>
 
         <div className="pf-sect">
           <div className="pf-sect__head">
-            <h2 className="pf-sect__title">Robot checks</h2>
+            <h3 className="pf-sect__title">Robot checks</h3>
             <span className="pf-sect__count">
               {passed} of {checks.length} ready
             </span>
@@ -208,7 +195,7 @@ export default function PreflightScreen({
               type="button"
               className="btn quiet sm"
               onClick={() => run(onRefresh)}
-              title="Check again — this also happens automatically every few seconds."
+              title="Refresh robot status"
             >
               Check again
             </button>
@@ -235,7 +222,7 @@ export default function PreflightScreen({
         </div>
 
         <div className="pf-sect">
-          <h2 className="pf-sect__title">Setup</h2>
+          {mode === 'navigation' && <h3 className="pf-sect__title">Map settings</h3>}
           {children}
         </div>
 
@@ -255,7 +242,9 @@ export default function PreflightScreen({
             )}
           </button>
 
-          {!starting && (!allOk || blocker) && <p className="pf-reason">{readiness?.runstop_engaged !== false ? "Waiting for a confirmed released runstop." : reason}</p>}
+          {!starting && (!allOk || blocker) && <p className="pf-reason">{unreachable || !readiness ? reason : readiness.runstop_engaged === true
+            ? 'Runstop engaged. Check that the area is clear before releasing it for motion.'
+            : readiness.runstop_engaged !== false ? 'Waiting for Runstop status.' : reason}</p>}
 
 
         </div>

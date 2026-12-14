@@ -23,7 +23,7 @@
   grid-template-areas: "status camera map" "drive other alerts";
   align-items: stretch;
   gap: 16px;
-  margin: 20px 0;
+  margin: 12px 0 18px;
 }
 .monitor-card {
   min-width: 0;
@@ -145,31 +145,91 @@
 .monitor-drive .pad .pad-2 { background: #165eac; color: white; }
 .monitor-drive p { font-size: 12px; }
 .monitor-buttons {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
-.monitor-buttons button {
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 10px;
-  min-height: 98px;
-  padding: 8px 4px;
-  color: #284a6a;
-  background: #f9fbfe;
-  border: 1px solid #d4e0ee;
-  border-radius: 12px;
+.monitor-buttons > button {
+  display: inline-flex;
+  flex: 1 1 124px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 8px;
   font-size: 13px;
+  font-weight: 600;
+  background: #f5f9fe;
+  color: #1b4e79;
+  border: 1px solid #ccd9e6;
+  border-radius: 8px;
+}
+.monitor-buttons > button svg { width: 17px; height: 17px; }
+.control-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  background: #f5f8fc;
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  padding-block: 8px;
+}
+.control-head h1 { margin-right: auto; }
+.control-head .monitor-mode { min-width: min(270px,100%); margin: 0; }
+.control-head .monitor-stop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 8px 14px;
+  background: #b32331;
+  border: 1px solid #ab1726;
+  border-radius: 10px;
+  color: white;
+  font-size: 14px;
   font-weight: 700;
 }
-.monitor-buttons svg { width: 24px; height: 24px; }
-.monitor-buttons .monitor-stop { color: #aa2728; background: #fff7f7; border-color: #ecc6c8; }
-.monitor-buttons .monitor-stop:hover:not(:disabled) { background: #ffebec; }
+.control-head .monitor-stop:hover:not(:disabled) { background: #941925; }
+.monitor-status .monitor-rows { margin-bottom: 14px; }
+.monitor-rows div:last-child { border: 0; }
+.monitor-rows dd, .monitor-card { overflow-wrap: anywhere; }
+.monitor-other > details, .monitor-navigation {
+  background: white;
+  border: 1px solid #d8e2eb;
+  border-radius: 9px;
+  margin: 10px 0 0;
+}
+.monitor-other > details > summary, .monitor-navigation > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #244564;
+  font-size: 14px;
+  padding: 13px;
+  margin: 0;
+}
+.monitor-other > details[open] { padding: 0 12px 12px; }
+.monitor-other > details[open] > summary { margin-inline: -12px; }
+.operator-console form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.operator-console .field { min-width: 0; flex: 1 1 135px; }
+.operator-console input { min-width: 0; }
+.operator-console pre { padding: 12px; font-size: 12px; background: #152c41; color: #edf5ff; border-radius: 6px; }
+.monitor-card .monitor-map-status { flex-wrap: wrap; }
+.monitor-map .map-image { min-width: 0; }
+.monitor-card .monitor-empty { text-align: center; }
+
+@media(max-width:760px) {
+  .control-head .monitor-mode { order: 3; width: 100%; }
+  .control-head .monitor-stop { min-height: 42px; font-size: 13px; padding: 7px 10px; }
+  .control-head { gap: 6px; }
+}
 .monitor-alerts p { font-size: 14px; }
 .monitor-enable { margin-top: 12px; }
-.monitor-selected { font-size: 13px; }
-.monitor-selected strong { margin-left: 5px; color: var(--text); }
+.monitor-map-selection { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; margin-top: 10px; }
+.monitor-map-selection:empty { display: none; }
+.monitor-map-selection button { margin-left: auto; }
 .monitor-navigation { margin: 16px 0; }
 .monitor-navigation summary { margin-bottom: 12px; font-weight: 600; cursor: pointer; }
 @media (max-width: 1000px) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Video } from 'lucide-react';
+import { Minus, Plus, Video, X } from 'lucide-react';
 import { CameraPicker, CameraTiles, useCameraView } from '../../../CameraViews';
 import CameraDetections from '../../../CameraDetections.jsx';
 import { boxesForVideo, cameraFrameStamp } from '../../../videoBoxGeometry.mjs';
@@ -214,9 +214,9 @@ export default function CameraPanel({ rosbridgeUrl, onError, observations = [] }
           : <CameraPicker cameras={cameras} selected={view} onSelect={select} />}
         <button type="button" className="cam-panel__btn"
           aria-label={minimized ? 'Expand camera view' : 'Minimize camera view'}
-          onClick={() => setMinimized(!minimized)}>{minimized ? '＋' : '−'}</button>
+          onClick={() => setMinimized(!minimized)}>{minimized ? <Plus size={16} /> : <Minus size={16} />}</button>
         <button type="button" className="cam-panel__btn" aria-label="Stop cameras" disabled={!!pending}
-          onClick={() => changeCamera('stop')}>✕</button>
+          onClick={() => changeCamera('stop')}><X size={16} /></button>
       </div>
       {!minimized && <>
         {status.head_error && <p role="status">{status.head_error}</p>}

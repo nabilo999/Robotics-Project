@@ -20,6 +20,7 @@ export default function QuipMode() {
   async function save(event) {
     event.preventDefault();
     setSaving(true);
+    setError("");
     try {
       const response = await fetch("/robot-soundboard/settings?" + new URLSearchParams(settings), { method: "POST" });
       if (!response.ok) throw Error("Could not save Quip Mode settings.");
@@ -29,23 +30,28 @@ export default function QuipMode() {
   }
   return <>
     <button type="button" className="secondary" onClick={open} disabled={!localStretch}>Quip Mode</button>
-    <dialog ref={dialog} className="dashboard-dialog soundboard-dialog" aria-label="Quip Mode">
-      <h2>Quip Mode</h2>
-      {settings && <form onSubmit={save} style={{display: "grid", gap: 12}}>
-        <label><input type="checkbox" checked={settings.enabled}
-          onChange={e => setSettings({...settings, enabled: e.target.checked})}/> Enable Quip Mode</label>
-        <label><input type="checkbox" checked={settings.courtesy}
-          onChange={e => setSettings({...settings, courtesy: e.target.checked})}/> Ask for space when a person blocks the route</label>
-        <small>Requires calibrated stereo person detection. Waits at least 4.5 seconds and allows one request every 45 seconds.</small>
-        {Object.entries({frequency: ["Quip Frequency", "s"], distance: ["Minimum Travel Distance", "m"]}).map(([key, [label, unit]]) =>
-          <label key={key}>{label} · {settings[key]} {unit}{key === "frequency" && " between attempts"}
+    <dialog ref={dialog} className="dashboard-dialog audio-panel" aria-label="Quip Mode">
+      <header>
+        <h2>Quip Mode</h2>
+        <button type="button" className="secondary" onClick={() => dialog.current.close()}>Close</button>
+      </header>
+      {error && <p role="alert">{error}</p>}
+      {!settings && !error && <p role="status">Loading settings…</p>}
+      {settings && <form onSubmit={save} className="audio-settings">
+        <label className="audio-option"><input type="checkbox" checked={settings.enabled}
+          onChange={e => setSettings({...settings, enabled: e.target.checked})}/> Play clips during patrol</label>
+        <label className="audio-option"><input type="checkbox" checked={settings.courtesy}
+          onChange={e => setSettings({...settings, courtesy: e.target.checked})}/> Ask for space when someone blocks the route</label>
+        {settings.courtesy && <small>Requires stereo calibration. Waits 4.5 s and repeats at most every 45 s.</small>}
+        {Object.entries({frequency: ["Time between attempts", "s"], distance: ["Minimum travel", "m"]}).map(([key, [label, unit]]) =>
+          <label className="audio-range" key={key}>
+            <span>{label}</span><span>{settings[key]} {unit}</span>
             <input type="range" min={policy[key].min} max={policy[key].max} value={settings[key]}
+              aria-label={label} aria-valuetext={settings[key] + " " + unit}
               onChange={e => setSettings({...settings, [key]: Number(e.target.value)})}/>
           </label>)}
-        <button className="secondary" disabled={saving}>Save</button>
+        <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save settings"}</button>
       </form>}
-      <p role="status">{error}</p>
-      <button type="button" className="secondary" onClick={() => dialog.current.close()}>Close</button>
     </dialog>
   </>;
 }

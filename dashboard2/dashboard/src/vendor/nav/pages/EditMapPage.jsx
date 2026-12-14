@@ -13,25 +13,25 @@ const LAYERS = [
   {
     id: 'occupancy',
     label: 'Occupancy',
-    desc: 'The walls and free space Nav2 plans around. Editing this changes the map itself.',
+    desc: 'Edit walls and open space on the saved map.',
     has: null,
   },
   {
     id: 'keepout',
     label: 'Keepout',
-    desc: 'Areas the robot must never enter. Switch on the keepout filter when you start navigation.',
+    desc: 'Block entry when the keepout filter is on.',
     has: 'has_keepout',
   },
   {
     id: 'speed',
     label: 'Speed',
-    desc: 'Areas where the robot slows down. Switch on the speed filter when you start navigation.',
+    desc: 'Limit speed when the speed filter is on.',
     has: 'has_speed',
   },
   {
     id: 'semantic',
     label: 'Rooms',
-    desc: 'Name the areas of your home — kitchen, bedroom.',
+    desc: 'Name rooms and set access rules.',
     has: null,
   },
   {
@@ -157,9 +157,11 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
   // Bumped when a load lands; tells the editor to drop undo history and any
   // pending shape (they belong to the previous buffer).
   const [loadVersion, setLoadVersion] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const loadLayer = async () => {
     const seq = ++loadSeq.current;
+    setLoadFailed(false);
     if (!mapName || needsSetup) {
       setLayerData(null);
       setBackgroundLayerData(null);
@@ -192,6 +194,7 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
     } catch (err) {
       if (seq !== loadSeq.current) return;
       onError?.(err.message);
+      setLoadFailed(true);
       setLayerData(null);
       setBackgroundLayerData(null);
     } finally {
@@ -376,7 +379,6 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
     <div className="edit-page">
       <header className="edit-bar">
         <div className="edit-bar__row">
-          <h2 className="edit-bar__title">Edit map</h2>
           <label className="edit-bar__field">
             <span>Map</span>
             <select
@@ -384,7 +386,7 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
               disabled={saving}
               onChange={(e) => requestSwitch('map', e.target.value)}
             >
-              <option value="">— pick a map —</option>
+              <option value="">Choose a map</option>
               {maps.map((m) => (
                 <option key={m.name} value={m.name}>
                   {m.needs_setup ? `${m.name} — needs setup` : m.name}
@@ -392,7 +394,7 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
               ))}
             </select>
           </label>
-          <div className="edit-bar__save">
+          {mapName && !needsSetup && <div className="edit-bar__save">
             <button
               type="button"
               className={shapePanel ? 'btn selected' : 'btn'}
@@ -407,7 +409,7 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
                     : 'Switch to the Occupancy layer to crop or rotate. '
               }
             >
-              {shapePanel ? '✕ Close crop & rotate' : 'Crop & rotate'}
+              {shapePanel ? 'Close crop & rotate' : 'Crop & rotate'}
             </button>
             {dirty && <span className="edit-bar__dirty">Unsaved changes</span>}
             <button
@@ -425,17 +427,13 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
                 `Save ${activeLayer.label.toLowerCase()} layer`
               )}
             </button>
-          </div>
+          </div>}
         </div>
 
         {needsSetup && (
           <div className="edit-setup" role="status">
             <span>
-              <strong>{mapName}</strong> is not in the layout this app uses — its files
-              are named something other than <code>map.pgm</code> / <code>map.yaml</code>,
-              so there is nothing to draw on yet. Setting it up copies it into the right
-              layout with empty keepout, speed and room layers. Your original files stay
-              where they are.
+              Set up a copy of <strong>{mapName}</strong> with new keepout, speed and room layers. The original files stay unchanged.
             </span>
             <button
               type="button"
@@ -448,7 +446,7 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
           </div>
         )}
 
-        <div
+        {mapName && !needsSetup && <div
           className="layer-picker"
           role="radiogroup"
           aria-label="Layer to edit"
@@ -464,6 +462,7 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
               aria-checked={layer === l.id}
               tabIndex={layer === l.id ? 0 : -1}
               className="layer-card"
+              title={l.desc}
               disabled={!mapName || saving || needsSetup}
               onClick={() => requestSwitch('layer', l.id)}
             >
@@ -472,10 +471,9 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
                 <span className="layer-card__name">{l.label}</span>
                 {layerBadge(l)}
               </span>
-              <span className="layer-card__desc">{l.desc}</span>
             </button>
           ))}
-        </div>
+        </div>}
 
         {pendingSwitch && (
           <div className="edit-bar__confirm" role="group" aria-label="Unsaved changes">
@@ -542,8 +540,8 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
         )}
       </header>
 
-      <div className="edit-page__body">
-        <MapLayerEditor
+      {mapName && !needsSetup && <div className="edit-page__body">
+        {loadFailed ? <div role="alert">Layer unavailable. <button type="button" className="btn" onClick={loadLayer}>Retry</button></div> : <MapLayerEditor
           layerData={layerData}
           backgroundLayerData={backgroundLayerData}
           resetVersion={loadVersion}
@@ -563,8 +561,8 @@ export default function EditMapPage({ initialMapName = '', onError, onBusy }) {
             setLayerData(next);
             setDirty(true);
           }}
-        />
-      </div>
+        />}
+      </div>}
     </div>
   );
 }

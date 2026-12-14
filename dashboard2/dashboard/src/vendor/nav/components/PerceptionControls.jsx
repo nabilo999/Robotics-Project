@@ -20,7 +20,7 @@ export function DetectionList({ observations }) {
     <ul>{observations.map((item, i) => (
       <li key={i} role={item.kind === 'weapon' || item.room_access === 'barred' ? 'alert' : undefined}>
         {item.kind === 'weapon' ? `Possible weapon · ${item.label}` : item.face_match?.name || item.label}
-        {' · '}{CAMERAS[item.source] || item.source} · {item.zone}
+        {' · '}{CAMERAS[item.source] || item.source}{item.zone && ` · ${item.zone}`}
         {item.room_access && ` · ${ACCESS[item.room_access]}`}
         {item.confidence != null && ` · ${Math.round(item.confidence * 100)}%`}
       </li>
@@ -144,9 +144,7 @@ export default function PerceptionControls({ result, onResult, show, onShow, onE
       <button className="btn" disabled={pending || (!running && !sources.length)} onClick={toggle}>{running ? 'Stop detection' : 'Start detection'}</button>
       <label className="field"><input type="checkbox" checked={show} onChange={(event) => onShow(event.target.checked)} /> Show detection overlay</label>
       {result && <p className="cp-hint" role="status">{result.state}{result.error && ` · ${result.error}`}</p>}
-      {result && <p className="cp-hint">
-        {result.object_model_configured ? 'Person and object model configured.' : 'Set STRETCH_DETECTOR_WEIGHTS to enable person and object detection.'}
-      </p>}
+      {result && !result.object_model_configured && <p className="cp-hint">Person and object model unavailable.</p>}
       {result?.workers && Object.entries(result.workers).map(([worker, message]) => (
         <p className="cp-hint" key={worker}>{worker} · {message}
           {result.inference_ms?.[worker] != null && ` · ${result.inference_ms[worker]} ms`}</p>

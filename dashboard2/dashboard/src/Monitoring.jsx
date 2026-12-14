@@ -229,28 +229,35 @@ export default function Monitoring({
 
   return (
     <>
-      <h1>Monitoring</h1>
+      <div className="control-head">
+        <h1>Control</h1>
+        <div className="monitor-mode" role="group" aria-label="Drive mode">
+          {[["teleoperate", "Teleoperate"], ["patrol", "Patrol"]].map(([value, label]) => (
+            <button key={value} type="button" aria-pressed={mode === value}
+              disabled={!supervisorOnline || switching || resetting || !!pending || (mode === value && phase !== "fault") || active === "mapping"}
+              onClick={() => requestMode(value)}>{label}</button>
+          ))}
+        </div>
+        <button className="monitor-stop" type="button" onClick={emergencyStop}
+          disabled={!(managed || navEnabled || link)}>
+          <OctagonAlert aria-hidden="true" />Emergency Stop
+        </button>
+      </div>
       <div className="monitor-grid">
         <section className="monitor-card monitor-status">
-          <div className="monitor-mode" role="group" aria-label="Drive mode">
-            {[["teleoperate", "Teleoperate"], ["patrol", "Patrol"]].map(([value, label]) => (
-              <button key={value} type="button" aria-pressed={mode === value}
-                disabled={!supervisorOnline || switching || resetting || !!pending || (mode === value && phase !== "fault") || active === "mapping"}
-                onClick={() => requestMode(value)}>{label}</button>
-            ))}
-          </div>
-          <h2>Patrol Status</h2>
-          <QuipMode />
+
+          <h2>Robot status</h2>
           <dl className="monitor-rows">
             <div><dt>Battery</dt><dd>{battery == null ? "—" : `${Math.round(battery)}%`}</dd></div>
-            <div><dt>State</dt><dd>{state}</dd></div>
-            <div><dt>Current Destination</dt><dd>—</dd></div>
-            <div><dt>Patrol Duration</dt><dd>{duration}</dd></div>
+            <div><dt>State</dt><dd>{demo && !supervisor ? "Demo" : state}</dd></div>
+            <div><dt>Runstop</dt><dd>{physicalStop == null ? "Unknown" : physicalStop ? "Engaged" : "Released"}</dd></div>
+            <div><dt>Patrol time</dt><dd>{duration}</dd></div>
           </dl>
+          <QuipMode />
           {(pending === "mode" || supervisorDetail) && (
             <p className="monitor-detail" role="status">{supervisorDetail || "Waiting for the robot to stop…"}</p>
           )}
-          {!supervisor && !demo && <p className="monitor-detail">Mode switching requires the robot supervisor.</p>}
+          {!supervisor && !demo && !manual && <p className="monitor-detail">Mode switching unavailable</p>}
         </section>
         <Manual key={`${mode}:${manualAttempt}`} ref={controls} enabled={usingPeer} canDrive={canDrive}
           supervisorLeaseAvailable={!demo && managed ? supervisor?.driver_lease_available : null}
@@ -269,21 +276,19 @@ export default function Monitoring({
         />
         <MonitoringMap key={`${mode}:${saved}`} saved={saved} rosURL={rosURL} live={liveMap}
           peerMap={link ? peerMap : null} peerPose={link ? peerPose : null}
+          onChooseMap={!showNavigation && active !== "mapping" ? onChooseMap : undefined}
           observations={showDetectionOverlay ? perception?.observations : []} />
         <section className="monitor-card monitor-other">
-          <h2>Other Controls</h2>
+          <h2>Robot tools</h2>
           <div className="monitor-buttons">
-            <button className="monitor-stop" type="button" onClick={emergencyStop}
-              disabled={!(managed || navEnabled || link)}>
-              <OctagonAlert aria-hidden="true" />Emergency Stop
-            </button>
+
             {supervisor && <button type="button" onClick={resetModes}
               disabled={resetting || active === "mapping" || active === "auto_mapping"}>Reset modes</button>}
             <Soundboard />
           </div>
           <LocalAssistant snapshot={{ state, battery, stopped, perception, demo }} navEnabled={navEnabled} />
           {(navEnabled || demo) && <OperatorConsole mapName={saved} />}
-          {physicalStop != null && <p className="monitor-detail">{demo ? "Simulated" : "Physical"} Runstop {physicalStop ? "engaged" : "released"}</p>}
+
           {stopRequested && !stopped && <p className="monitor-detail" role="alert">{stopError ||
             (physicalStop === false ? "Physical Runstop released. Enable controls to resume."
               : "Stop requested · awaiting robot confirmation")}</p>}
@@ -296,17 +301,15 @@ export default function Monitoring({
             show={showDetectionOverlay} onShow={setShowDetectionOverlay} onError={onError} />}
           <DetectionPopups observations={perception?.observations} />
           {demo && <button className="secondary" type="button" aria-pressed={previewAlerts}
-            onClick={() => setPreviewAlerts(!previewAlerts)}>Preview alerts</button>}
-          {demo && previewAlerts && <p>Simulated alerts</p>}
-          {alerts.length ? <DetectionList observations={alerts} /> : <p>No current alerts.</p>}
+            onClick={() => setPreviewAlerts(!previewAlerts)}>{previewAlerts ? "Hide sample alerts" : "Preview alerts"}</button>}
+
+          {alerts.length ? <DetectionList observations={alerts} /> : <p>No active alerts</p>}
         </section>
       </div>
-      {saved && <p className="monitor-selected"><span>Loaded environment</span> <strong>{saved}</strong></p>}
+
       {showNavigation ? <details className="monitor-navigation" open={!managed}>
-        <summary>Navigation setup</summary>{navigation}
-      </details> : active !== "mapping" && onChooseMap && (
-        <button className="secondary" type="button" onClick={onChooseMap}>Choose map</button>
-      )}
+        <summary>Navigation</summary>{navigation}
+      </details> : null}
     </>
   );
 }

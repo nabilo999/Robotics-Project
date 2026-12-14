@@ -59,7 +59,7 @@ export default function ClearanceControls() {
 
   return (
     <details className="cp-sect">
-      <summary className="cp-sect__title">Automated driving clearance</summary>
+      <summary className="cp-sect__title">Driving clearance</summary>
       <form onSubmit={save}>
         <fieldset disabled={!saved.editable || saving}>
           <label className="field">
@@ -77,7 +77,7 @@ export default function ClearanceControls() {
           <button className="btn" disabled={!draft}>Save clearance</button>
         </fieldset>
       </form>
-      <p className="cp-hint">LiDAR uses the larger requested gap for any obstacle it sees.</p>
+      <p className="cp-hint">LiDAR applies the larger gap to all obstacles.</p>
       <p className="cp-hint" role="status">
         {saved.enabled ? `Requested LiDAR gap ${saved.effective_gap_m.toFixed(2)} m` : 'Using the installed Nav2 settings.'}
         {!saved.editable && ' Finish or cancel the active task to edit clearance.'}

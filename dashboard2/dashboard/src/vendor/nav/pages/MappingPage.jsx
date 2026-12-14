@@ -208,7 +208,7 @@ export default function MappingPage({
         onStart={startMapping}
       >
         <p className="pf-note">
-          Drive through the environment with the physical gamepad. Save the map before stopping mapping.
+          Drive with the gamepad. Save the map before stopping.
         </p>
       </PreflightScreen>
     );
@@ -221,7 +221,7 @@ export default function MappingPage({
           <h2 className="ctrl-panel__title">{autoMapping ? 'Live exploration map' : 'Mapping'}</h2>
           {!autoMapping && (
           <p className="cp-sub">
-            Drive the robot around the whole space with the gamepad, then save the map.
+            Save the map before stopping.
           </p>
           )}
           {startedUnchecked && (
@@ -263,7 +263,6 @@ export default function MappingPage({
               <span className="cp-sect__title">Layers</span>
               <span className="cp-sect__count">{shownLayers} of {LAYERS.length} shown</span>
             </summary>
-            <p className="cp-hint">Only changes what you see. Nothing is sent to the robot.</p>
             <div className="cp-layers__list">
               {LAYERS.map((l) => (
                 <label key={l.key} title={l.title}>

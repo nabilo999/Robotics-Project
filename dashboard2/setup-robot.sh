@@ -9,7 +9,9 @@ Usage: bash setup-robot.sh [--face-presence] [--face-id]
 
 Run on Stretch 4 with Ubuntu 24.04, ROS 2 Jazzy, and the installed Stretch
 ROS workspace. With no options, install the base dashboard and keep any
-saved vision configuration. Supply all desired vision options together
+saved vision configuration. Setup also installs Ollama and caches the local
+chat model unless STRETCH_CHAT_MODEL=off. Set STRETCH_CHAT_MODEL to a
+local model tag to override the default. Supply all desired vision options together
 when updating that configuration. See README.md for the model files.
 
 --face-presence         Install OpenCV and YuNet for face detection
@@ -57,7 +59,7 @@ done
 [[ "$(uname -s)" == Linux && -r /etc/os-release ]] || fail "Run this on Stretch's Ubuntu desktop."
 source /etc/os-release
 [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]] || fail "Ubuntu 24.04 is required."
-[[ $EUID -ne 0 ]] || fail "Run as your normal Stretch user. The installer uses sudo only for missing Ubuntu packages."
+[[ $EUID -ne 0 ]] || fail "Run as your normal Stretch user. Setup may use sudo for Ubuntu packages and to start an existing system Ollama service."
 
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 dashboard="$root/dashboard"
@@ -252,5 +254,7 @@ if (( face_presence || face_id )) || [[ -n "$object_model" || -n "$extra_model" 
   trap - EXIT
 fi
 
-bash "$root/dashboard/ensure-chat.sh" || echo 'Chat setup incomplete. Other dashboard features remain available.' >&2
+if ! bash "$root/dashboard/ensure-chat.sh" --setup; then
+  echo 'Local chat setup failed. Retry with bash dashboard/ensure-chat.sh --setup. Other dashboard features remain available.' >&2
+fi
 printf '\nSetup complete. From %s, start Dashboard 2 with:\n  bash dashboard/start-dashboard.sh\n' "$root"

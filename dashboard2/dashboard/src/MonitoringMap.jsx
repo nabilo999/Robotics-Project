@@ -10,7 +10,7 @@ import {
   tfBufferToMessage, updateTfBuffer,
 } from "./vendor/nav/utils/tf";
 
-export default function MonitoringMap({ saved, rosURL, live, peerMap, peerPose, observations = [] }) {
+export default function MonitoringMap({ saved, onChooseMap, rosURL, live, peerMap, peerPose, observations = [] }) {
   const [landmarks, setLandmarks] = useState([]);
   useEffect(() => {
     setLandmarks([]);
@@ -90,16 +90,23 @@ export default function MonitoringMap({ saved, rosURL, live, peerMap, peerPose, 
 
   return (
     <section className="monitor-card monitor-map">
-      <h2>LiDAR &amp; Localization</h2>
+      <h2>LiDAR map</h2>
       <div className="monitor-feed monitor-map-feed">
         {grid ? (
           <MapViewer grid={grid} scanPoints={points} robotPose={pose} detections={detections} showDock={false} />
         ) : saved ? (
           <MapImage name={saved} />
         ) : (
-          <div className="monitor-empty"><MapIcon size={26} aria-hidden="true" />No map loaded</div>
+          <div className="monitor-empty">
+            <MapIcon size={26} aria-hidden="true" />
+            {onChooseMap ? <button type="button" className="secondary" onClick={onChooseMap}>Choose map</button> : "No map loaded"}
+          </div>
         )}
       </div>
+      {(grid || saved) && <div className="monitor-map-selection">
+        {saved && <strong>{saved}</strong>}
+        {onChooseMap && <button type="button" className="secondary" onClick={onChooseMap}>Choose map</button>}
+      </div>}
       <div className="monitor-map-status">
         <Radar size={14} aria-hidden="true" />
         {freshScan ? "LiDAR live" : "LiDAR unavailable"} · {pose ? "Localized" : "No live position"}

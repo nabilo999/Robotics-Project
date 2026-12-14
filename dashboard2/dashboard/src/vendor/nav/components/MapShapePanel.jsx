@@ -152,7 +152,7 @@ export default function MapShapePanel({
           disabled={working}
           title="Close crop & rotate and return to editing tools (Esc)"
         >
-          ✕ Close
+          Close
         </button>
       </div>
 
@@ -241,7 +241,7 @@ export default function MapShapePanel({
       <p className="cp-hint shape-panel__preview-note">
         {rotateDeg
           ? `Previewing a ${rotateDeg}° rotation${rotatedSize ? ` — new size ${rotatedSize} cells` : ''}.`
-          : 'Adjustments preview on the map. Nothing is saved until you select Apply.'}
+          : 'Select Apply to save changes.'}
       </p>
 
       {result && (

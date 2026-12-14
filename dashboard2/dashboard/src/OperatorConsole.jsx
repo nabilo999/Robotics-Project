@@ -65,11 +65,11 @@ export default function OperatorConsole({ mapName }) {
   return <details className="operator-console">
     <summary>Command console</summary>
     <form onSubmit={run}>
-      <label className="field">Dashboard command
+      <label className="field">Command
         <input autoComplete="off" spellCheck={false} maxLength={240} value={command} placeholder="help"
           onChange={(event) => setCommand(event.target.value)} />
       </label>
-      <button className="secondary" type="submit" disabled={pending || !command.trim()}>Run command</button>
+      <button className="secondary" type="submit" disabled={pending || !command.trim()}>Run</button>
     </form>
     {lines.length > 0 && <pre role="log">{lines.map(({input, output}) => "$ " + input + "\n" + output).join("\n\n")}</pre>}
   </details>;

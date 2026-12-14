@@ -95,17 +95,17 @@ export function RouteControls({ ready, locations, mapName, task, onTask, onError
 
   return (
     <details className="cp-sect">
-      <summary className="cp-sect__title">Saved-location route</summary>
+      <summary className="cp-sect__title">Route from saved places</summary>
       <label className="cp-form__label" htmlFor={locationField}>Saved location</label>
       <select id={locationField} value={selected} onChange={(event) => setSelected(event.target.value)} disabled={driving}>
         <option value="">Choose a location</option>
         {choices.map((loc) => <option key={loc.id} value={loc.id}>{loc.name}</option>)}
       </select>
       <button className="btn sm" disabled={!selected || driving} onClick={() => setStops([...stops, selected])}>Add stop</button>
-      <ol>
+      <ol className="route-stops">
         {stops.map((id, i) => (
           <li key={`${i}-${id}`}>
-            {choices.find((loc) => loc.id === id)?.name || 'Removed location'}
+            <span>{choices.find((loc) => loc.id === id)?.name || 'Removed location'}</span>
             <button className="btn sm" aria-label={`Move stop ${i + 1} earlier`} disabled={driving || i === 0} onClick={() => move(i, -1)}>↑</button>
             <button className="btn sm" aria-label={`Move stop ${i + 1} later`} disabled={driving || i === stops.length - 1} onClick={() => move(i, 1)}>↓</button>
             <button className="btn sm" aria-label={`Remove stop ${i + 1}`} disabled={driving} onClick={() => setStops(stops.filter((_, j) => i !== j))}>×</button>
@@ -161,7 +161,7 @@ export function AutoMapControls({ name, task, onTask, onError, onRefresh, onSave
   }
 
   return (
-    <section className="panel">
+    <section className="panel auto-map">
       <h2>Auto Map</h2>
       {!active && (
         <form onSubmit={(event) => {
@@ -172,27 +172,33 @@ export function AutoMapControls({ name, task, onTask, onError, onRefresh, onSave
             ...(armScan && { arm_scan: true }),
           });
         }}>
-          <label className="field">Active mapping time (minutes)
+          <label className="field">Duration (min)
             <input required type="number" min="0.1" max="120" step="any" value={duration} onChange={(event) => setDuration(event.target.value)} />
           </label>
-          <label className="field">Exploration bounds (xmin, ymin, xmax, ymax in meters from the starting map origin)
+          <label className="field">Exploration bounds (m)
             <input required placeholder="-1, -1, 3, 3" value={bounds} onChange={(event) => setBounds(event.target.value)} />
           </label>
-          <label className="field">Keepout rectangles (one xmin, ymin, xmax, ymax per line)
-            <textarea value={keepouts} onChange={(event) => setKeepouts(event.target.value)} />
+          <label className="field">Keepout areas (optional)
+            <textarea rows="2" placeholder="One rectangle per line" value={keepouts} onChange={(event) => setKeepouts(event.target.value)} />
           </label>
+          <p className="cp-hint">Enter each rectangle as x min, y min, x max, y max in meters from the map origin.</p>
           <label className="field"><input type="checkbox" checked={armScan}
             onChange={(event) => setArmScan(event.target.checked)} /> Scan with the wrist camera at stops</label>
-          {armScan && <p>Stretch keeps the arm retracted, stops the base, and moves the lift and wrist to capture images.</p>}
-          {(!ready?.homed || !ready?.stowed) && <p>Home and stow Stretch before starting Auto Map.</p>}
-          <button type="button" className="btn" disabled={pending || ready?.homed} onClick={() => robot.home()}>Home</button>{' '}
-          <button type="button" className="btn" disabled={pending || !ready?.homed || ready?.stowed} onClick={() => robot.stow()}>Stow</button>{' '}
-          <button className="btn primary" disabled={pending || !name.trim() || !ready?.homed || !ready?.stowed || ready?.runstop_engaged !== false}>Start Auto Map</button>
+          {armScan && <p>The base stops and the arm stays retracted while the lift and wrist move.</p>}
+          {ready?.runstop_engaged !== false
+            ? <p role="status">{ready?.runstop_engaged ? 'Runstop engaged. Check that the area is clear before releasing it for motion.' : 'Waiting for Runstop status.'}</p>
+            : (!ready?.homed || !ready?.stowed) && <p>Home and stow Stretch before mapping.</p>}
+          {ready?.action_error && <p role="alert">{ready.action_error}</p>}
+          <div className="cp-cmds">
+            <button type="button" className="btn" disabled={pending || ready?.homed || ready?.busy || ready?.runstop_engaged !== false} onClick={() => robot.home()}>Home</button>
+            <button type="button" className="btn" disabled={pending || !ready?.homed || ready?.stowed || ready?.busy || ready?.runstop_engaged !== false} onClick={() => robot.stow()}>Stow</button>
+            <button className="btn primary" disabled={pending || ready?.busy || !name.trim() || !ready?.homed || !ready?.stowed || ready?.runstop_engaged !== false}>Start Auto Map</button>
+          </div>
         </form>
       )}
       {task?.kind === 'auto' && <>
         <p role="status">{task.map_name} · {task.state.replaceAll('_', ' ')}{active && ` · ${task.remaining_seconds}s remaining`}</p>
-        {task.state === 'paused' && <p>{task.pause_remaining_seconds > 0 ? `Pause ends in ${task.pause_remaining_seconds}s` : 'Ready for explicit Resume.'}</p>}
+        {task.state === 'paused' && <p>{task.pause_remaining_seconds > 0 ? `Pause ends in ${task.pause_remaining_seconds}s` : 'Ready to resume.'}</p>}
         {task.reason && <p>{task.reason}</p>}
         {task.arm_scan && <p role="status">Arm scan · {task.arm_scan.state} · {task.arm_scan.images} frames captured</p>}
         {task.saved_map?.arm_scan_error && <p role="alert">{task.saved_map.arm_scan_error}</p>}

@@ -92,7 +92,7 @@ export function FaceEnrollment({ available, cameras = {} }) {
   return (
     <details onToggle={(event) => { setOpen(event.currentTarget.open); if (!event.currentTarget.open) setCaptured(''); }}>
       <summary>Face enrollment</summary>
-      {!available && <p className="cp-hint">Configure the local YuNet and SFace models to enroll a face.</p>}
+      {!available && <p className="cp-hint">Face enrollment unavailable. Check the face models.</p>}
       <form onSubmit={enroll}>
         <fieldset disabled={!available || pending}>
           <label className="field">Name or label <input name="name" required maxLength={64} /></label>

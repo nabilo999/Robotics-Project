@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Ellipsis, Volume2 } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Volume2 } from "lucide-react";
 import { localStretch, session } from "./connection";
 
 export default function Soundboard() {
-  const menu = useRef(null);
+  const sample = useRef(null);
   const board = useRef(null);
   const [files, setFiles] = useState(null);
   const [clips, setClips] = useState([]);
@@ -23,7 +24,7 @@ export default function Soundboard() {
       if (id !== request.current) return;
       setFiles(result.files);
       setClips(result.clips ?? []);
-      setMessage(result.files.length || result.clips?.length ? "" : "Add MP3s to the soundboard folder.");
+      setMessage(result.files.length || result.clips?.length ? "" : "No clips available.");
     } catch (error) {
       if (id === request.current) setMessage(error.message);
     }
@@ -34,46 +35,55 @@ export default function Soundboard() {
     setMessage("Playing " + label);
     try {
       if (session.mode === "demo") {
-        await new Audio("/robot-soundboard/sample?file=" + encodeURIComponent(file)).play();
-        if (id === request.current) setMessage("Playing sample " + label);
+        sample.current?.pause();
+        const audio = new Audio("/robot-soundboard/sample?file=" + encodeURIComponent(file));
+        sample.current = audio;
+        audio.onended = () => { if (id === request.current) setMessage(""); };
+        await audio.play();
         return;
       }
       const response = await fetch("/robot-soundboard/play?file=" + encodeURIComponent(file), { method: "POST" });
       const result = await response.json();
       if (!response.ok) throw Error(result.error);
-      if (id === request.current) setMessage(result.played ? "Played " + label : "");
+      if (id === request.current) setMessage("");
     } catch (error) {
       if (id === request.current) setMessage(error.message);
     }
   }
 
-  useEffect(() => () => { request.current++; }, []);
+  useEffect(() => () => {
+    request.current++;
+    sample.current?.pause();
+  }, []);
+  function onClose() {
+    request.current++;
+    sample.current?.pause();
+  }
   return <>
-    <button type="button" disabled={!localStretch && session.mode !== "demo"} onClick={() => menu.current.showModal()}>
-      <Ellipsis aria-hidden="true" />Other
+    <button type="button" disabled={!localStretch && session.mode !== "demo"} onClick={openBoard}>
+      <Volume2 aria-hidden="true" />Soundboard
     </button>
-    <dialog ref={menu} className="dashboard-dialog soundboard-dialog" aria-label="Other controls">
-      <h2>Other controls</h2>
-      <button type="button" className="secondary" onClick={openBoard}><Volume2 size={18} /> Soundboard</button>
-      <form method="dialog"><button className="secondary">Close</button></form>
-    </dialog>
-    <dialog ref={board} className="dashboard-dialog soundboard-dialog" aria-label="Soundboard">
-      <h2>Soundboard</h2>
-      {[...new Set(clips.map(clip => clip.category))].map(category =>
-        <details key={category} open={category === "Presentation"}>
-          <summary>{category}</summary>
-          <div className="soundboard-clips">{clips.filter(clip => clip.category === category).map(clip =>
-            <button key={clip.file} type="button" className="secondary" title={clip.line}
-              onClick={() => play(clip.file, clip.title || clip.line)}>{clip.title || clip.line}</button>
-          )}</div>
-        </details>)}
-      <div className="soundboard-clips">{files?.map(file =>
-        <button key={file} type="button" className="secondary" onClick={() => play(file)}>
-          {file.replace(/\.mp3$/i, "")}
-        </button>
-      )}</div>
-      <p role="status">{message}</p>
-      <form method="dialog"><button className="secondary">Back</button></form>
-    </dialog>
+    {createPortal(<dialog ref={board} className="dashboard-dialog audio-panel" aria-label="Soundboard" onClose={onClose}>
+      <header>
+        <h2>Soundboard</h2>
+        <button type="button" className="secondary" onClick={() => board.current.close()}>Close</button>
+      </header>
+      {message && <p role="status">{message}</p>}
+      <div className="audio-categories">
+        {[...new Set(clips.map(clip => clip.category))].map(category =>
+          <details key={category} open={category === "Presentation"}>
+            <summary>{category}</summary>
+            <div className="audio-clips">{clips.filter(clip => clip.category === category).map(clip =>
+              <button key={clip.file} type="button" className="secondary" title={clip.line}
+                onClick={() => play(clip.file, clip.title || clip.line)}>{clip.title || clip.line}</button>
+            )}</div>
+          </details>)}
+        {files?.length > 0 && <div className="audio-clips">{files.map(file =>
+          <button key={file} type="button" className="secondary" onClick={() => play(file)}>
+            {file.replace(/\.mp3$/i, "")}
+          </button>
+        )}</div>}
+      </div>
+    </dialog>, document.body)}
   </>;
 }
