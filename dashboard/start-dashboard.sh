@@ -18,6 +18,10 @@ source /opt/ros/jazzy/setup.bash
 if [[ -f "${STRETCH_ROS_SETUP:-$HOME/ament_ws/install/setup.bash}" ]]; then
   source "${STRETCH_ROS_SETUP:-$HOME/ament_ws/install/setup.bash}"
 fi
+if [[ -z "${HELLO_FLEET_ID:-}" && -r /etc/hello-robot/hello-robot.conf ]]; then
+  source /etc/hello-robot/hello-robot.conf
+fi
+export HELLO_FLEET_ID HELLO_FLEET_PATH="${HELLO_FLEET_PATH:-$HOME/stretch_user}"
 ros2 pkg prefix stretch_nav2 >/dev/null || fail "Source the installed Stretch ROS workspace or set STRETCH_ROS_SETUP."
 ros2 pkg prefix rosbridge_server >/dev/null || fail "Install ros-jazzy-rosbridge-server."
 
