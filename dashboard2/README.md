@@ -1,22 +1,67 @@
 # Stretch 4 Dashboard 2
 
+[Update Stretch](#update-an-existing-robot) · [First installation](#install-and-start) · [Dependencies](DEPENDENCIES.md) · [Laptop simulation](#preview-connected-controls-on-a-laptop) · [Gamepad controls](#stretch-4-gamepad) · [Switch chat models](#chat-in-the-terminal-or-switch-the-dashboard-model)
+
+## Preview connected controls on a laptop
+
+Use Node.js 22 and npm. From the repository root, run these commands in a laptop terminal. Skip the first line if you are already in the dashboard2 directory.
+
+```bash
+cd dashboard2
+cd dashboard
+npm ci --include=dev
+npm run simulate
+```
+
+Open [the simulator](http://127.0.0.1:5194/) and choose Control. Ports 5194 and 9194 are local only. Five synthetic cameras, example boxes, a lab map, battery and Runstop state exercise the interface. This preview cannot drive Stretch or test physical stops, real detections, the robot speaker, navigation or Ollama. Press Ctrl+C to exit.
+
+[Classroom rehearsal](http://127.0.0.1:5194/?rehearse) runs the Dashboard 3 classroom loop and two scripted inspections on a bundled image. Toggle simulated detections before a run. Audio is opt-in and plays on this computer. The page does not load live maps or issue robot commands.
+
+### Stretch 4 gamepad
+
+In Control → Teleoperate select **Stretch 4 gamepad (joint space)** on a secure browser origin with a standard gamepad. The original Browser gamepad remains available. Use the operator connection and enable controls. Center both sticks and release all buttons before holding LT. Release LT to stop. Recenter after disconnecting or changing windows. The preview has no driver lease.
+
+| Input while holding LT | Command |
+|---|---|
+| Left stick | Forward, reverse or strafe |
+| LB or RB | Turn left or right |
+| LB and RB plus right stick horizontal | Variable turn |
+| D-pad up/down, left/right | Raise/lower lift, retract/extend arm |
+| Right stick | Wrist yaw or pitch |
+| RT plus LB or RB | Roll wrist |
+| RT plus left stick | Constrain translation to one axis |
+| A or B | Close or open gripper |
+
+This browser profile follows [Hello Robot joint space](https://github.com/hello-robot/stretch4_body/blob/main/stretch4_body/core/gamepad_control_mappings.py) with a separate LT enable, limited speeds and one action at a time. [Check controller input](http://127.0.0.1:5194/tests/controller.html) with the simulator running. The tester displays commands locally without a robot connection. The profile uses fixed WebRTC pitch direction (no automatic roll inversion), the dominant wrist axis and omits flying-gripper IK and system shortcuts. Do not run native gamepad teleop concurrently. Run `node --test tests/connected.test.mjs` from the dashboard folder to test synthetic input and route playback math.
+
 ## Update an existing robot
 
-Finish any patrol, park Stretch, and stop manual launchers first. Once this revision is published, run this once on the robot to get the new scripts. Install [Ollama for Linux](https://docs.ollama.com/linux) first if it is missing. Ollama hosts chat locally on Stretch. The first download requires internet.
+Finish any patrol, park Stretch, and stop manual launchers first. For a managed dashboard, run the following on the robot. Setup installs Ollama if missing, starts its local service and downloads the configured model. The first download requires internet.
 
 ```bash
 cd ~/robotics-dashboard2/dashboard2
-systemctl --user stop stretch-project-dashboard2.service
-git switch dashboard2
-git pull --ff-only origin dashboard2
-ollama list
-bash setup-robot.sh
-bash install-chat-hook.sh
-ollama show qwen2.5:1.5b
-systemctl --user start stretch-project-dashboard2.service
+systemctl --user stop stretch-project-dashboard2.service &&
+  git switch dashboard2 &&
+  git pull --ff-only origin dashboard2 &&
+  bash setup-robot.sh &&
+  systemctl --user start stretch-project-dashboard2.service
+systemctl --user is-active stretch-project-dashboard2.service
+curl -fsS http://127.0.0.1:11434/api/tags
 ```
 
-The optional hook runs after a successful merge or fast-forward on dashboard2 in this trusted checkout. It leaves existing hooks alone. Git cannot install a hook just by pulling files. An already up-to-date pull does not fire the hook. The installer and launcher also check the cache independently. A failed download leaves the code in place. Retry with `bash dashboard/ensure-chat.sh`.
+If you normally launch by hand, stop the old launcher with Ctrl+C and use this sequence instead.
+
+```bash
+cd ~/robotics-dashboard2/dashboard2
+git switch dashboard2 &&
+  git pull --ff-only origin dashboard2 &&
+  bash setup-robot.sh &&
+  bash dashboard/start-dashboard.sh
+```
+
+Keep any launch arguments you normally use. Open [Dashboard 2](http://127.0.0.1:5185/) on Stretch. A plain update preserves saved vision settings. If Git reports a conflict, resolve it before restarting. If only chat setup fails, the dashboard can still start.
+
+Run `bash install-chat-hook.sh` once if you want the optional Git hook. It runs after a successful merge or fast-forward on dashboard2 in this trusted checkout. It leaves existing hooks alone. Git cannot install a hook just by pulling files. An already up-to-date pull does not fire the hook. The installer and launcher also check the cache independently. A failed download leaves the code in place. Retry installation, startup and model sync with `bash dashboard/ensure-chat.sh --setup`.
 
 For subsequent updates, use the wrapper to pull and refresh dependencies together. It also works without the hook.
 
@@ -426,33 +471,33 @@ The check looks for three distinct recent frames with a stable cup near image ce
 
 ## Teleoperation controls, soundboard, and assistant
 
-Open **Control → Teleoperation → Control mode**. Basic arrows use forward/reverse translation and in-place yaw. **Advanced** adds lateral translation (strafing), vertical lift, telescoping arm extension and retraction, wrist yaw, pitch and roll, and gripper control. The base uses robot-relative axes. Forward is +X, left is +Y, and positive yaw turns counterclockwise. For the browser gamepad mode, pair a standard USB or Bluetooth controller with the computer running the dashboard. Hold its right trigger, use the left stick for translation, and use the right stick for yaw. With the left bumper also held, the left stick changes lift and arm extension, and the right stick changes wrist yaw and pitch. The factory gamepad plugs into Stretch and runs through its native teleoperation workflow.
+Open **Control → Teleoperation → Control mode**. Basic arrows use forward/reverse translation and in-place yaw. **Advanced** adds lateral translation (strafing), vertical lift, telescoping arm extension and retraction, wrist yaw, pitch and roll, and gripper control. The base uses robot-relative axes. Forward is +X, left is +Y, and positive yaw turns counterclockwise. For **Stretch 4 gamepad (joint space)**, see the [LT controls](#stretch-4-gamepad). For the original **Browser gamepad** mode, pair a standard USB or Bluetooth controller with the computer running the dashboard. Hold its right trigger, use the left stick for translation, and use the right stick for yaw. With the left bumper also held, the left stick changes lift and arm extension, and the right stick changes wrist yaw and pitch. The factory gamepad plugs into Stretch and runs through its native teleoperation workflow.
 
 The managed Web Teleoperation service from `main` uses the trusted `https://localhost:8443` endpoint. If the standalone or supervisor-managed service uses port 443, use `https://localhost` instead. The driver timeout must be commissioned before enabling live dashboard motion. Clear the work area before testing arm or wrist travel.
 
 Select **Precision pickup** for smaller hold-to-move arm, lift, wrist and finger controls. Use the gripper view to align the fingers, close around a lightweight object, and raise it. Release the button to stop. The controls require fresh gripper video.
 
-Use **Other → Soundboard** for manual clips. For speaker announcements, run the installer with `--audio` and open **Local assistant and announcements**. Typing and playing an announcement works independently of the language model. With Ollama running, setup downloads the missing model named in `dashboard/chat-model.txt`. Startup retries in the background. A cached tag is reused. To refresh an existing tag manually, run `ollama pull qwen2.5:1.5b`. Set `STRETCH_CHAT_MODEL` to a different tagged local model or `off` in the environment of setup, Git and the dashboard service to override the default consistently.
+Use **Robot tools → Soundboard** for manual clips. For speaker announcements, run the installer with `--audio` and open **Local assistant and announcements**. Typing and playing an announcement works independently of the language model. Setup starts Ollama and downloads the missing model named in `dashboard/chat-model.txt`. Startup retries in the background. A cached tag is reused. To refresh an existing tag manually, run `ollama pull qwen2.5:1.5b`. Set `STRETCH_CHAT_MODEL` to a different tagged local model or `off` in the environment of setup, Git and the dashboard service to override the default consistently.
 
 ```bash
 bash setup-robot.sh --audio
-ollama show qwen2.5:1.5b
+curl -fsS http://127.0.0.1:11434/api/tags
 bash dashboard/start-dashboard.sh
 ```
 
-Use the usual `--teleop-unit` argument if running the motion supervisor. Choose **Summarize current status** for a local report that works without Ollama. Questions to the local model include a fresh snapshot of dashboard state, navigation results and estimated labels by camera. Photos and face identities are excluded. The model has no motion controls. You can copy the reply into the announcement field and edit it before playing it on Stretch. Camera alerts, motion, and announcements are independent. [Ollama Linux installation](https://ollama.com/download/linux) · [Qwen 2.5 1.5B model](https://ollama.com/library/qwen2.5:1.5b)
+Use the usual `--teleop-unit` argument if running the motion supervisor. Choose **Summarize status** for a local report that works without Ollama. Questions to the local model include a fresh snapshot of dashboard state, navigation results and estimated labels by camera. Photos and face identities are excluded. The model has no motion controls. You can copy the reply into the announcement field and edit it before playing it on Stretch. Camera alerts, motion, and announcements are independent. [Ollama Linux installation](https://ollama.com/download/linux) · [Qwen 2.5 1.5B model](https://ollama.com/library/qwen2.5:1.5b)
 
 ### Stanley Quips
 
-Open **Control → Other → Soundboard → Presentation** to play Stanley’s introduction or browse the other clip categories. Install the audio tools with `bash setup-robot.sh --audio` if `ffplay` is missing. Presentation and incident clips play manually.
+Open **Control → Robot tools → Soundboard → Presentation** to play Stanley’s introduction or browse the other clip categories. Install the audio tools with `bash setup-robot.sh --audio` if `ffplay` is missing. Presentation and incident clips play manually.
 
-Open **Quip Mode** next to **Patrol Status** to set the approximate interval between attempts and minimum distance from wheel odometry. Auto quips run on Stretch during Dashboard 2’s drawn patrols and saved-location routes, including when the browser is closed. They pause when a route ends or Runstop engages. Enable **Ask for space** and start calibrated stereo person detection to hear a courtesy clip when a person repeatedly appears on the near section of the planned path while Stretch is stationary. The prompt requires at least 4.5 seconds of evidence and has a 45-second cooldown. Manual soundboard clips take priority. Restarting the dashboard restores the defaults and turns automatic speech off.
+Open **Quip Mode** under **Robot status** to set the approximate interval between attempts and minimum distance from wheel odometry. Auto quips run on Stretch during Dashboard 2’s drawn patrols and saved-location routes, including when the browser is closed. They pause when a route ends or Runstop engages. Enable **Ask for space** and start calibrated stereo person detection to hear a courtesy clip when a person repeatedly appears on the near section of the planned path while Stretch is stationary. The prompt requires at least 4.5 seconds of evidence and has a 45-second cooldown. Manual soundboard clips take priority. Restarting the dashboard restores the defaults and turns automatic speech off.
 
 Add recordings to `dashboard/Stanley_quips/` and register them in `dashboard/stanley-clips.json`. `dashboard/quip-policy.js` controls timing, selection weights, event categories, and repeat avoidance.
 
 ### Command console
 
-Open **Control → Other Controls → Command console** and enter `help`. This panel uses the same Dashboard API as `stretchctl.py`. It accepts dashboard commands such as `robot readiness`, `goal status UUID`, `route start-drawn`, and `auto start lab-extension 3 -1 -1 3 3`. Enter surveyed exploration bounds before starting Auto Map. It can drive into reachable unknown space inside those bounds and save the resulting occupancy map. Use Advanced Teleoperation for operator-controlled arm positioning.
+Open **Control → Robot tools → Command console** and enter `help`. This panel uses the same Dashboard API as `stretchctl.py`. It accepts dashboard commands such as `robot readiness`, `goal status UUID`, `route start-drawn`, and `auto start lab-extension 3 -1 -1 3 3`. Enter surveyed exploration bounds before starting Auto Map. It can drive into reachable unknown space inside those bounds and save the resulting occupancy map. Use Advanced Teleoperation for operator-controlled arm positioning.
 
 ## Stop the stack
 
@@ -467,3 +512,29 @@ python3 dashboard/stretchctl.py mode stop
 Press **Ctrl+C** in the launcher terminal to stop the dashboard and its backend.
 
 [Local demo and development](dashboard/README.md) · [Implementation and verification](dashboard/IMPLEMENTATION.md)
+
+## Chat in the terminal or switch the dashboard model
+
+After setup on Stretch, use the robot terminal. Exit a chat with `/bye`.
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+ollama list
+ollama run qwen2.5:1.5b
+```
+
+To try another [local model](https://ollama.com/library), run `ollama run llama3.2:3b`. To keep this choice for the dashboard service, park Stretch and finish any active tasks. Run the following.
+
+```bash
+ollama pull llama3.2:3b
+systemctl --user edit stretch-project-dashboard2.service
+```
+
+Add these lines above the editor's cutoff, then save and exit.
+
+```ini
+[Service]
+Environment="STRETCH_CHAT_MODEL=llama3.2:3b"
+```
+
+Run `systemctl --user restart stretch-project-dashboard2.service`, refresh the page and open **Control → Robot tools → Local assistant**. To switch back, remove that override and restart the service. For a manual launch with the service stopped, run `STRETCH_CHAT_MODEL=llama3.2:3b bash dashboard/start-dashboard.sh` from the dashboard2 directory.

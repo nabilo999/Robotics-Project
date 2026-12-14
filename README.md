@@ -1,6 +1,6 @@
 # Robotics Detection Model v5.2
 
-For the Stretch 4 dashboard, see [Dashboard 2 setup and robot commands](dashboard2/README.md).
+For Stretch 4, see [Dashboard 2 setup](dashboard2/README.md#install-and-start), [robot updates](dashboard2/README.md#update-an-existing-robot), [dependencies](dashboard2/DEPENDENCIES.md) and [laptop simulation](dashboard2/README.md#preview-connected-controls-on-a-laptop).
 
 Run the detector:
 
