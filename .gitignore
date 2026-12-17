@@ -3,3 +3,8 @@ deprecated/simulation/ros2_ws/build/
 deprecated/simulation/ros2_ws/install/
 deprecated/simulation/ros2_ws/log/
 __pycache__/
+
+# Local rendering tools and temporary exports
+/tmp/
+node_modules/
+.env
