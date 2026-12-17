@@ -1,4 +1,4 @@
-<h1 align="center"><img src="docs/stanley/stanley.png" width="350" alt="Stanley"></h1>
+<h1 align="center"><img src="docs/stanley/stanley.png" width="100%" alt="Stanley"></h1>
 
 <p align="center">
   <strong>An indoor patrol dashboard for Hello Robot’s Stretch 4</strong><br>
@@ -106,6 +106,6 @@ Built and presented at **Hunter College** by [Jonathan Ng](https://github.com/Jo
 
 [GitHub contributors](https://github.com/nabilo999/Robotics-Project/graphs/contributors) · Built on Hello Robot’s [Navigation](https://github.com/hello-robot/stretch4_nav_webapp) and [Web Teleoperation](https://github.com/hello-robot/stretch4_web_teleop) projects.
 
-[hello]: https://raw.githubusercontent.com/nabilo999/Robotics-Project/main/dashboard/Stanley_quips/Narrator-%28The-Stanley-Parable%29-2026-12-10-00-14-%5Bpolite-but-faintly-condescending%5D-Good-afternoo.mp3
-[mars]: https://raw.githubusercontent.com/nabilo999/Robotics-Project/main/dashboard/Stanley_quips/Narrator-%28The-Stanley-Parable%29-2026-12-09-23-25-%5Bthoughtful%2C-slightly-wistful-tone%5D-Somewhere-ou.mp3
-[chair]: https://raw.githubusercontent.com/nabilo999/Robotics-Project/main/dashboard/Stanley_quips/Narrator-%28The-Stanley-Parable%29-2026-12-10-00-08-A-chair.-My-oldest-and-most-persistent-adversary.mp3
+[hello]: https://cdn.jsdelivr.net/gh/nabilo999/Robotics-Project@081b9df9a9d223606c3c980f651820db5354bd78/dashboard/Stanley_quips/Narrator-%28The-Stanley-Parable%29-2026-12-10-00-14-%5Bpolite-but-faintly-condescending%5D-Good-afternoo.mp3
+[mars]: https://cdn.jsdelivr.net/gh/nabilo999/Robotics-Project@081b9df9a9d223606c3c980f651820db5354bd78/dashboard/Stanley_quips/Narrator-%28The-Stanley-Parable%29-2026-12-09-23-25-%5Bthoughtful%2C-slightly-wistful-tone%5D-Somewhere-ou.mp3
+[chair]: https://cdn.jsdelivr.net/gh/nabilo999/Robotics-Project@081b9df9a9d223606c3c980f651820db5354bd78/dashboard/Stanley_quips/Narrator-%28The-Stanley-Parable%29-2026-12-10-00-08-A-chair.-My-oldest-and-most-persistent-adversary.mp3
